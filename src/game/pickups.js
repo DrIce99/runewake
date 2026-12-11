@@ -12,7 +12,7 @@ export class Pickup {
     this.x = x; this.y = y;
     const a = Math.random() * Math.PI * 2, s = 40 + Math.random() * 50;
     this.vx = Math.cos(a) * s; this.vy = Math.sin(a) * s;
-    this.t = 0; this.dead = false;
+    this.t = 0; this.dead = false; this.h = 0;
     this.fx = createFx(kind === "heart" ? heart : gem, { x, y, palette: kind === "heart" ? RAMPS.hex : RAMPS.aether, seed: (Math.random() * 99) | 0 });
   }
   update(dt, w) {
@@ -27,6 +27,7 @@ export class Pickup {
     const m = w.level.move(this.x, this.y, this.vx * dt, this.vy * dt, 2, 2);
     this.x = m.x; this.y = m.y;
     this.fx.options.x = this.x; this.fx.options.y = this.y;
+    this.h = w.level.heightAt(this.x, this.y);
     this.fx.update(dt);
     if (this.t > 0.4 && d < 9 && p.alive) {
       this.dead = true;

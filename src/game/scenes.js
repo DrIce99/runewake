@@ -1,6 +1,6 @@
 // The places: Wren's home, the city of Velgrim, the Arena (waves) and the Pozzo (procedural floors).
-import { Level, K, T } from "../engine/level.js";
-import { Box, drawBox, lamp, npcBlock, portal, well, door, gate } from "./props.js";
+import { Level, K, T, E } from "../engine/level.js";
+import { Box, drawBox, lamp, npcBlock, townsperson, portal, well, door, gate } from "./props.js";
 import { Enemy } from "./enemies.js";
 import { Pickup } from "./pickups.js";
 import { NPCS } from "./story.js";
@@ -10,9 +10,12 @@ import { rng } from "../../vendor/pixelfx/core/index.js";
 
 const S = R.stone;
 function grid(w, h, fill = K.VOID) {
-  const kinds = new Uint8Array(w * h).fill(fill), heights = new Uint8Array(w * h);
+  const kinds = new Uint8Array(w * h).fill(fill), heights = new Uint8Array(w * h), elev = new Uint8Array(w * h);
   const g = {
-    w, h, kinds, heights,
+    w, h, kinds, heights, elev,
+    raise(x0, y0, x1, y1, e) { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (x >= 0 && y >= 0 && x < w && y < h) elev[y * w + x] = e; },
+    /** A flight of stairs climbing north from street level e0 to e0 + n, columns x0..x1, top row yTop. */
+    stairs(x0, x1, yTop, e0, n) { for (let k = 0; k < n; k++) for (let x = x0; x <= x1; x++) { g.set(x, yTop + k, K.STAIRS); elev[(yTop + k) * w + x] = e0 + n - 1 - k; } },
     set(x, y, k, hh = 0) { if (x < 0 || y < 0 || x >= w || y >= h) return; kinds[y * w + x] = k; heights[y * w + x] = hh; },
     get(x, y) { return x < 0 || y < 0 || x >= w || y >= h ? K.VOID : kinds[y * w + x]; },
     rect(x0, y0, x1, y1, k, hh = 0) { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) g.set(x, y, k, hh); },
@@ -71,7 +74,7 @@ export function buildHome(game, from) {
     interactables: [
       { x: 176, y: 220, r: 22, label: "Esci in città", action: (game) => game.goto("city", "home") },
       { x: 296, y: 64, r: 24, label: "Archivio dei frammenti", action: (game) => game.ui.archive() },
-      { x: 300, y: 196, r: 24, label: "Forgia", action: (game) => game.ui.dialog([["Wren", `La forgia è fredda. Quando la Gilda riaprirà le forniture potrò temprare la lama. Frammenti raccolti: ${game.save.shards}.`]]) },
+      { x: 300, y: 196, r: 24, label: "Forgia: combo, abilità e suprema", action: (game) => game.ui.forge(true) },
       { x: 56, y: 84, r: 24, label: "Riposa", action: (game) => { game.world.player.hp = game.world.player.maxHp; game.ui.dialog([["Wren", "Qualche ora di sonno. La lama ronza anche nei sogni."]]); } },
     ],
   };
@@ -80,6 +83,10 @@ export function buildHome(game, from) {
 // =================================================================== CITY
 export function buildCity(game, from) {
   const W = 64, H = 46, g = grid(W, H, K.FLOOR);
+  // Velgrim is built in steps: the Alto Rintocco up north (2 steps), two garden terraces (1 step), the streets below
+  g.raise(0, 0, W - 1, 13, 2);
+  g.raise(0, 16, 14, 27, 1);
+  g.raise(50, 17, W - 1, 29, 1);
   g.rect(0, 0, W - 1, 1, K.WALL, 26);
   g.rect(0, 0, 0, H - 1, K.WALL, 26);
   g.rect(W - 1, 0, W - 1, H - 1, K.WALL, 26);
@@ -88,27 +95,32 @@ export function buildCity(game, from) {
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (((x + 0.5 - 32) / 10) ** 2 + ((y + 0.5 - 24) / 7) ** 2 < 1) g.set(x, y, K.ALT);
   const blocks = [
     [5, 4, 14, 10, 48], [44, 3, 58, 11, 72], [19, 4, 26, 9, 56], [30, 3, 38, 8, 64], [5, 17, 12, 25, 40],
-    [17, 32, 25, 38, 56], [39, 32, 47, 38, 48], [52, 19, 59, 28, 64], [5, 32, 12, 39, 48], [52, 33, 59, 40, 40],
+    [17, 32, 25, 38, 56], [39, 32, 47, 38, 48], [52, 19, 59, 27, 64], [5, 32, 12, 39, 48], [52, 33, 59, 40, 40],
   ];
   for (const [x0, y0, x1, y1] of blocks) g.rect(x0 - 1, y0 - 1, x1 + 1, y1 + 1, K.EDGE);
   for (const [x0, y0, x1, y1, h] of blocks) g.rect(x0, y0, x1, y1, K.BLOCK, h);
+  // stairs: three flights down from the Alto Rintocco, one up to each garden
+  g.stairs(9, 11, 13, 0, 2);
+  g.stairs(29, 33, 13, 0, 2);
+  g.stairs(50, 52, 13, 0, 2);
+  g.stairs(7, 9, 28, 0, 1);
+  g.stairs(54, 56, 30, 0, 1);
   const lights = [];
   const props = [];
-  for (let x = 104; x < W * T - 32; x += 112) { props.push(lamp(x, 13 * T + 4)); lights.push({ x: x + 0.5, y: 13 * T, r: 40, c: R.aether[4], k: 0.5 }); }
-  for (const [x, y] of [[22 * T, 20 * T], [42 * T, 20 * T], [22 * T, 29 * T], [42 * T, 29 * T], [30 * T, 42 * T], [48 * T, 42 * T]]) {
-    props.push(lamp(x, y)); lights.push({ x, y: y - 4, r: 40, c: R.aether[4], k: 0.5 });
-  }
+  const lampAt = (x, y) => { props.push(lamp(x, y)); lights.push({ x: x + 0.5, y: y - 4, r: 40, c: R.aether[4], k: 0.5 }); };
+  for (const x of [104, 216, 328, 440, 600, 664, 776, 888]) lampAt(x, 13 * T + 4);
+  for (const [x, y] of [[22 * T, 20 * T], [42 * T, 20 * T], [22 * T, 29 * T], [42 * T, 29 * T], [30 * T, 42 * T], [48 * T, 42 * T], [3 * T, 21 * T], [61 * T, 23 * T]]) lampAt(x, y);
   lights.push({ x: 512, y: 380, r: 70, c: R.hex[2], k: 0.45 });
   lights.push({ x: 824, y: 200, r: 60, c: R.seal[3], k: 0.35 });
   const level = new Level({
-    w: W, h: H, theme: "city", kinds: g.kinds, heights: g.heights, lights,
-    conduits: [{ x0: 32, y0: 228, x1: W * T - 32, y1: 232 }, { x0: 510, y0: 44, x1: 514, y1: 228 }, { x0: 510, y0: 500, x1: 514, y1: 712 }],
+    w: W, h: H, theme: "city", kinds: g.kinds, heights: g.heights, elev: g.elev, lights,
+    conduits: [{ x0: 32, y0: 252, x1: W * T - 32, y1: 256 }, { x0: 510, y0: 44, x1: 514, y1: 252 }, { x0: 510, y0: 500, x1: 514, y1: 712 }],
   });
   props.push(well(512, 392));
   props.push(door(160, 176));
   props.push(gate(824, 194));
   const npcs = [
-    ["mira", 780, 214, C.sigillo], ["ottone", 560, 404, C.hexm], ["lume", 330, 240, R.aether[5]], ["sera", 720, 548, R.seal[4]], ["bimbo", 420, 450, R.aether[5]],
+    ["mira", 760, 202, C.sigillo], ["ottone", 560, 404, C.hexm], ["lume", 330, 270, R.aether[5]], ["sera", 720, 548, R.seal[4]], ["bimbo", 420, 450, R.aether[5]],
   ];
   const inter = [
     { x: 160, y: 186, r: 22, label: "Entra in casa", action: (game) => game.goto("home", "city") },
@@ -116,10 +128,10 @@ export function buildCity(game, from) {
     { x: 512, y: 404, r: 32, label: "Scendi nel Pozzo di Velgrim (dungeon)", action: (game) => game.goto("dungeon", 1) },
   ];
   for (const [id, x, y, tint] of npcs) {
-    props.push(npcBlock(x, y, NPCS[id].name, null, tint));
+    props.push(townsperson(x, y, id, NPCS[id].name, id === "mira" ? { pose: { weapon: "spear", fx: 7, fy: -22, sa: -1.45, bx: 3, by: -26, two: false } } : {}));
     inter.push({ x, y: y + 4, r: 24, label: `Parla con ${NPCS[id].name}`, action: talk(id) });
   }
-  const spawn = from === "home" ? { x: 160, y: 200, face: Math.PI / 2 } : from === "arena" ? { x: 824, y: 220, face: Math.PI / 2 } : from === "dungeon" ? { x: 512, y: 424, face: Math.PI / 2 } : { x: 160, y: 200, face: Math.PI / 2 };
+  const spawn = from === "home" ? { x: 160, y: 196, face: Math.PI / 2 } : from === "arena" ? { x: 824, y: 212, face: Math.PI / 2 } : from === "dungeon" ? { x: 512, y: 424, face: Math.PI / 2 } : { x: 160, y: 196, face: Math.PI / 2 };
   return { name: "city", title: "Velgrim", subtitle: "Quartiere del Rintocco", level, props, interactables: inter, spawn, hub: true };
 }
 

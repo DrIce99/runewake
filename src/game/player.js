@@ -1,40 +1,24 @@
 // Wren: the player. Every state blends into the next over a few held drawings, so a combo reads as one
 // continuous movement: wind-up, snap, follow-through, and a recovery you can always cancel with a dash.
 import { poseAt, lerpPose, skeleton } from "../../vendor/pixelfx/core/index.js";
-import * as slash from "../../vendor/pixelfx/fx/melee/sword-slash.js";
-import * as double from "../../vendor/pixelfx/fx/melee/double-slash.js";
-import * as spin from "../../vendor/pixelfx/fx/melee/spin-slash.js";
-import * as cleave from "../../vendor/pixelfx/fx/melee/heavy-cleave.js";
-import * as thrust from "../../vendor/pixelfx/fx/melee/thrust.js";
 import * as parryFx from "../../vendor/pixelfx/fx/impacts/parry.js";
 import * as hitSpark from "../../vendor/pixelfx/fx/impacts/hit-spark.js";
 import * as critHit from "../../vendor/pixelfx/fx/impacts/crit-hit.js";
 import * as groundSlam from "../../vendor/pixelfx/fx/impacts/ground-slam.js";
-import * as strike from "../../vendor/pixelfx/fx/lightning/lightning-strike.js";
+import { MOVES, DASH_ATTACK, COUNTER } from "./moves.js";
+import { castSkill, castUlt } from "./abilities.js";
 import * as P from "./poses.js";
-import { drawBody, drawGhost, SKINS } from "./body.js";
+import { drawBody, drawGhost, SKINS, WREN, Chain } from "./body.js";
 import { FXPAL } from "./world.js";
 import { C, R, RAMPS } from "../palette.js";
 import { sfx } from "../engine/audio.js";
 import { W, H } from "../engine/renderer.js";
 
-const SKIN = SKINS.wren;
+const SKIN = WREN;
 const PARRY_WINDOW = 0.2, PERFECT_DODGE = 0.24, IFRAMES = 0.3;
-const hitTimes = (mod) => mod.act.hits.map((h) => h.t);
 const fxOpts = { palette: FXPAL.aether, sparks: FXPAL.aetherSparks, stone: RAMPS.stone[5] };
-
-// the combo: four strokes taken from pixelfx's own acts, trimmed and sped up for play
-const COMBO = [
-  { mod: slash, start: -0.2, end: 0.5, cancel: 0.1, speed: 1.3, step: 0, hits: [{ dmg: 10, daze: 9, range: 50, arc: 1.3, knock: 90, stop: 0.06, shake: 2 }] },
-  { mod: double, start: -0.16, end: 0.52, cancel: 0.2, speed: 1.25, step: 1, hits: [{ dmg: 7, daze: 6, range: 50, arc: 1.3, knock: 40, stop: 0.04, shake: 1.5 }, { dmg: 9, daze: 8, range: 52, arc: 1.3, knock: 90, stop: 0.06, shake: 2 }] },
-  { mod: spin, start: -0.2, end: 0.6, cancel: 0.24, speed: 1.2, step: 2, hits: [{ dmg: 13, daze: 12, range: 54, arc: 7, knock: 120, stop: 0.07, shake: 3 }] },
-  { mod: cleave, start: -0.14, end: 1.05, cancel: 9, speed: 1.3, step: 3, heavy: true, hits: [{ dmg: 26, daze: 30, range: 60, arc: 1.1, knock: 220, stop: 0.13, shake: 6, impact: true }] },
-];
-const DASH_ATTACK = { mod: thrust, start: -0.06, end: 0.5, cancel: 0.15, speed: 1.35, step: 1, hits: [{ dmg: 14, daze: 14, range: 66, arc: 0.7, knock: 160, stop: 0.07, shake: 3 }], lunge: 220 };
-const COUNTER = { mod: spin, start: -0.08, end: 0.6, cancel: 0.25, speed: 1.4, step: 3, counter: true, hits: [{ dmg: 30, daze: 40, range: 62, arc: 7, knock: 200, stop: 0.14, shake: 6, impact: true, crit: true }] };
-const SKILL = { mod: thrust, start: -0.18, end: 0.55, cancel: 0.3, speed: 1.2, step: 1, hits: [], skill: true };
-
-const trackOf = (spec) => spec.mod.act.poses;
+const trackOf = (spec) => spec.track ?? spec.mod.act.poses;
+const timesOf = (spec) => spec.times ?? spec.mod?.act.hits.map((h) => h.t) ?? [];
 
 export class Player {
   constructor(x, y) {
@@ -54,8 +38,16 @@ export class Player {
     this.counterT = 0; this.afterDash = 0;
     this.guardT = 0; this.guardCd = 0;
     this.ghosts = []; this.ghostAcc = 0;
-    this.scarf = null;
+    // the things that move after she does: scarf, ponytail, the two tails of her coat
+    this.chains = {
+      scarf: new Chain(8, 2.6, { width: 1, colors: (i) => [i < 2 ? R.aether[6] : i < 5 ? R.aether[5] : R.aether[4], i < 5 ? R.aether[4] : R.aether[3]], glow: R.aether[4], glowFrom: 5 }),
+      hair: new Chain(6, 2.2, { width: 2, gravity: 20, drag: 0.82, colors: (i, n) => i < n - 2 ? [WREN.regions.hair[1], WREN.regions.hair[2]] : [R.aether[5], R.aether[3]], glow: R.aether[4], glowFrom: 4 }),
+      tailN: new Chain(6, 2.1, { width: 2, gravity: 30, drag: 0.8, colors: (i, n) => i === n - 2 ? [C.sigillo, R.seal[2]] : [WREN.regions.coat[1], WREN.regions.coat[3]] }),
+      tailF: new Chain(6, 2.1, { width: 2, gravity: 30, drag: 0.8, colors: (i, n) => i === n - 2 ? [R.seal[3], R.seal[1]] : [WREN.regions.coat[2], WREN.regions.coat[3]] }),
+    };
     this.alive = true;
+    this.h = 0;
+    this.skin = SKIN;
     this.phasing = false;
     this.drawn = null;
     this.stepT = 0;
@@ -83,6 +75,7 @@ export class Player {
   // ------------------------------------------------------------ update
   update(dt, w, rdt) {
     const inp = w.game.input;
+    this.h = w.level.heightAt(this.x, this.y);
     if (inp.tap("attack")) this.buffer.attack = 0.3;
     if (inp.tap("dodge")) this.buffer.dash = 0.15;
     if (inp.tap("parry")) this.buffer.parry = 0.12;
@@ -105,7 +98,7 @@ export class Player {
     this.updateLock(w, inp, mode);
     // where the blows go: the reticle, or (semi-automatic) the locked foe, the stick, the facing
     let aim;
-    if (mode === "mouse") aim = Math.atan2(w.cam.y + inp.my - (this.y - 18), w.cam.x + inp.mx - this.x);
+    if (mode === "mouse") aim = Math.atan2(w.cam.y + inp.my - (this.y - this.h - 18), w.cam.x + inp.mx - this.x);
     else if (this.lock) aim = Math.atan2(this.lock.y - this.y, this.lock.x - this.x);
     else if (ax || ay) aim = Math.atan2(ay, ax);
     else aim = this.face;
@@ -210,9 +203,11 @@ export class Player {
       if (this.counterT > 0) spec = COUNTER;
       else if (this.afterDash > 0) spec = DASH_ATTACK;
       else {
-        if (this.comboGap > 0.55) this.comboIdx = 0;
-        spec = COMBO[this.comboIdx % COMBO.length];
+        const combo = this.combo(w);
+        if (this.comboGap > 0.55 || this.comboIdx >= combo.length) this.comboIdx = 0;
+        spec = combo[this.comboIdx];
         this.comboIdx++;
+        spec = { ...spec, last: this.comboIdx >= combo.length };
       }
     }
     if (spec === COUNTER) this.counterT = 0;
@@ -225,7 +220,7 @@ export class Player {
     if (e) face = Math.atan2(e.y - this.y, e.x - this.x);
     this.face = face;
     this.state = "attack";
-    this.atk = { spec, t: spec.start, hit: 0, fx: false, lastX: poseAt(trackOf(spec), spec.start).x ?? 0, queued: false, times: hitTimes(spec.mod) };
+    this.atk = { spec, t: spec.start, hit: 0, fx: false, lastX: poseAt(trackOf(spec), spec.start).x ?? 0, queued: false, times: timesOf(spec) };
     this.play(trackOf(spec), 0, spec.start);
     this.anim.speed = spec.speed;
     this.blendDur = 0.06;
@@ -247,9 +242,9 @@ export class Player {
     if (!a.fx && a.t >= 0) {
       a.fx = true;
       if (!spec.skill) w.aimedFx(spec.mod, this.x, this.y, this.face, fxOpts);
-      sfx("swing", spec.step);
+      if (!spec.onFire) sfx("swing", spec.sfx ?? 0);
       w.kick(Math.cos(this.face) * 2, Math.sin(this.face) * 2);
-      if (spec.skill) this.fireLance(w);
+      spec.onFire?.();
     }
     while (a.hit < spec.hits.length && a.t >= (a.times[a.hit] ?? a.times.at(-1))) {
       this.doHit(w, spec, spec.hits[a.hit]);
@@ -257,7 +252,7 @@ export class Player {
     }
     if (this.buffer.attack > 0) a.queued = true;
     const lastHit = a.times[Math.min(spec.hits.length, a.times.length) - 1] ?? 0;
-    const chainable = !spec.counter && !spec.skill && spec !== COMBO[3];
+    const chainable = !spec.counter && !spec.skill && !spec.last;
     if (a.queued && a.t >= Math.max(spec.cancel, lastHit + 0.04) && chainable) {
       this.buffer.attack = 0;
       return this.beginAttack(w, aim);
@@ -265,7 +260,7 @@ export class Player {
     // moving cancels the recovery once the blow has landed
     if ((ax || ay) && a.t > lastHit + (spec.heavy ? 0.35 : 0.16)) { this.state = "move"; this.blendDur = 0.1; this.comboGap = 0; return; }
     if (this.buffer.parry > 0 && a.t > lastHit + 0.08) { this.buffer.parry = 0; this.state = "move"; this.startGuard(w, aim); return; }
-    if (a.t >= spec.end) { this.state = "move"; this.blendDur = 0.12; this.comboGap = 0; if (spec === COMBO[3]) this.comboIdx = 0; }
+    if (a.t >= spec.end) { this.state = "move"; this.blendDur = 0.12; this.comboGap = 0; if (spec.last) this.comboIdx = 0; }
   }
   doHit(w, spec, h) {
     const cx = this.x + Math.cos(this.face) * 8, cy = this.y + Math.sin(this.face) * 8;
@@ -275,7 +270,7 @@ export class Player {
       const dx = e.x - cx, dy = e.y - cy, d = Math.hypot(dx, dy);
       if (d > h.range + e.r) continue;
       if (h.arc < 6.2 && Math.abs(angDiff(Math.atan2(dy, dx), this.face)) > h.arc / 2 + 0.25 && d > 14) continue;
-      let dmg = h.dmg * (0.9 + Math.random() * 0.2);
+      let dmg = h.dmg * w.game.stats.dmg * (0.9 + Math.random() * 0.2);
       const crit = h.crit || Math.random() < 0.12;
       if (crit) dmg *= 1.5;
       e.takeHit(w, { dmg: Math.round(dmg), daze: h.daze, knock: h.knock, dir: Math.atan2(e.y - this.y, e.x - this.x), heavy: spec.heavy || h.impact, crit, from: this });
@@ -283,9 +278,9 @@ export class Player {
       const sx = e.x, sy = e.y;
       w.spawnFx(crit ? critHit : hitSpark, { x: sx, y: sy, flip: Math.cos(this.face) < 0, palette: crit ? FXPAL.seal : FXPAL.aether, height: 20 }, sy + 2);
     }
-    if (spec.heavy) {
+    if (spec.slam && h === spec.hits.at(-1)) {
       const fx = this.x + Math.cos(this.face) * 34, fy = this.y + Math.sin(this.face) * 34;
-      w.spawnFx(groundSlam, { x: fx, y: fy, palette: FXPAL.aether, stone: RAMPS.stone[6], reach: 70 }, fy - 4);
+      w.spawnFx(groundSlam, { x: fx, y: fy, palette: FXPAL.aether, stone: RAMPS.stone[6], reach: spec.slam }, fy - 4);
       w.shake(5);
     }
     if (landed) {
@@ -331,37 +326,16 @@ export class Player {
   }
 
   // ------------------------------------------------------------ skill and ultimate
-  tryskill(w, aim) {
-    if (this.aether < 40) { w.callout("Etere insufficiente", "muted"); return; }
-    this.aether -= 40;
-    this.beginAttack(w, aim, SKILL);
+  combo(w) {
+    const ids = w.game.save.loadout.combo.filter((id) => MOVES[id]);
+    return (ids.length ? ids : ["fendente"]).map((id) => MOVES[id]);
   }
+  tryskill(w, aim) { castSkill(this, w, aim); }
   fireLance(w) {
     sfx("skill");
-    w.projectiles.push(new Lance(this.x + Math.cos(this.face) * 12, this.y + Math.sin(this.face) * 6, this.face));
+    w.projectiles.push(new Lance(this.x + Math.cos(this.face) * 12, this.y + Math.sin(this.face) * 6, this.face, this.h));
   }
-  tryUlt(w) {
-    if (this.flux < 100) { w.callout("Flusso non pronto", "muted"); return; }
-    const targets = w.enemies.filter((e) => e.alive && !e.spawning && Math.hypot(e.x - this.x, e.y - this.y) < 260).sort((a, b) => Math.hypot(a.x - this.x, a.y - this.y) - Math.hypot(b.x - this.x, b.y - this.y)).slice(0, 7);
-    this.flux = 0;
-    this.state = "attack";
-    this.atk = { spec: { ...SKILL, end: 0.9, hits: [] }, t: -0.2, hit: 0, fx: true, lastX: 0, queued: false, times: [] };
-    this.play([[-0.2, P.IDLE], [0, P.GUARD, "out"], [0.25, { ...P.GUARD, fy: -44, fx: 4, sa: -1.57, crouch: 2 }], [0.9, P.IDLE]], 0, -0.2);
-    this.iframes = 1;
-    sfx("ult");
-    w.slowmo(0.2, 0.7);
-    w.callout("Rintocco", "etere");
-    w.impact(this.x, this.y - 20, 0.16, R.aether[6]);
-    targets.forEach((e, i) => {
-      setTimeout(() => {
-        if (!e.alive) return;
-        w.spawnFx(strike, { x: e.x, y: e.y, palette: RAMPS.aether, sparks: FXPAL.aetherSparks, seed: i + 3 }, e.y + 1);
-        e.takeHit(w, { dmg: 48, daze: 80, knock: 60, dir: Math.atan2(e.y - this.y, e.x - this.x), heavy: true, crit: true, from: this });
-        w.shake(5);
-        sfx("hit", true);
-      }, 120 + i * 90);
-    });
-  }
+  tryUlt(w) { castUlt(this, w); }
 
   // ------------------------------------------------------------ being hit
   /** An enemy attack reaches the player. Returns what happened. */
@@ -414,7 +388,7 @@ export class Player {
   }
   hurt(w, dmg, src) {
     this.hp = Math.max(0, this.hp - dmg);
-    w.number(this.x, this.y - 40, dmg, "hurt");
+    w.number(this.x, this.y - 40, dmg, "hurt", this.h);
     sfx("hurt");
     w.hitstop(0.08);
     w.shake(5);
@@ -438,7 +412,7 @@ export class Player {
   }
   heal(n, w) {
     this.hp = Math.min(this.maxHp, this.hp + n);
-    w.number(this.x, this.y - 40, "+" + n, "n");
+    w.number(this.x, this.y - 40, "+" + n, "n", this.h);
   }
 
   // ------------------------------------------------------------ drawing
@@ -462,13 +436,13 @@ export class Player {
     const q = this.finalPose();
     this.lastPose = this.currentPose();
     const blink = this.hurtIframes > 0 && Math.floor(this.hurtIframes * 20) % 2 === 0;
-    const scarfBehind = Math.sin(this.face) > -0.2;
-    this.stepScarf(q, w);
-    if (scarfBehind) this.drawScarf(rd);
+    const behind = Math.sin(this.face) > -0.3;
+    this.stepChains(q, w);
+    if (behind) this.drawChains(rd, -4);
     const flashK = this.state === "guard" && this.guardT < PARRY_WINDOW ? 0.25 : 0;
     this.drawn = drawBody(rd, q, this.x, this.y, SKIN, { alpha: blink ? 0.45 : 1, outline: this.state === "guard" && this.guardT < PARRY_WINDOW ? C.sigillo : 0, outlineK: 0.6, flash: flashK });
-    this.drawnAt = [Math.round(this.x), Math.round(this.y)];
-    if (!scarfBehind) this.drawScarf(rd);
+    this.drawnAt = [Math.round(this.x), Math.round(this.y) - Math.round(this.h)];
+    if (!behind) this.drawChains(rd, 6);
     if (this.counterT > 0) {
       // the counter is primed: a ring of aether at the feet
       const p = rd.p; p.reset(); p.place(0, 0);
@@ -476,65 +450,40 @@ export class Player {
       for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2 + w.time * 6; rd.light(this.x + Math.cos(a) * 12, this.y + Math.sin(a) * 4, R.aether[5], 0.8); }
     }
   }
-  /** Where a wall or roof hides Wren, show her as a dithered aether silhouette. */
+  /** Where anything nearer the camera hides Wren, show her as a dithered aether silhouette. */
   drawXray(rd, w) {
     const r = this.drawn;
     if (!r || this.state === "dead") return;
-    const [X, Y] = this.drawnAt;
-    const strips = w.level.strips.filter((s) => s.sortY > this.y && s.x <= X + 30 && s.x + s.w >= X - 30 && s.y <= Y && s.y + s.h >= Y - 50);
-    if (!strips.length) return;
+    const [X, Y] = this.drawnAt, base = 2 * this.y + Math.round(this.h);
     for (let i = 0; i < r.n; i++) {
       const px = X + r.xs[i], py = Y + r.ys[i];
       if ((px + py) & 1) continue;
-      for (const s of strips) {
-        const lx = px - s.x, ly = py - s.y;
-        if (lx >= 0 && ly >= 0 && lx < s.w && ly < s.h && s.data[ly * s.w + lx]) { rd.put(px, py, R.aether[4]); break; }
-      }
+      // the depth this pixel had when drawn (paint y = py + h), against what ended up on top of it
+      const mine = base - (py + Math.round(this.h)) + Math.max(-2, Math.min(10, r.zs[i] * 0.35));
+      if (rd.depthAt(px, py) > mine + 6) rd.put(px, py, R.aether[4]);
     }
   }
-  stepScarf(q, w) {
-    let neck;
-    try { neck = skeleton(q).joints.neck; } catch { return; }
-    const ax = this.x + neck[0] - Math.cos(this.face) * 1, ay = this.y + neck[1] + 2;
-    if (!this.scarf) this.scarf = Array.from({ length: 8 }, (_, i) => ({ x: ax, y: ay + i * 2, px: ax, py: ay + i * 2 }));
-    const s = this.scarf, dt = 1 / 60;
-    s[0].x = ax; s[0].y = ay;
-    const windX = -Math.cos(this.face) * 6 + Math.sin(w.time * 3) * 4;
-    for (let i = 1; i < s.length; i++) {
-      const n = s[i], vx = (n.x - n.px) * 0.86, vy = (n.y - n.py) * 0.86;
-      n.px = n.x; n.py = n.y;
-      n.x += vx + windX * dt * 2;
-      n.y += vy + 26 * dt * dt * 60;
-    }
-    for (let it = 0; it < 3; it++)
-      for (let i = 1; i < s.length; i++) {
-        const a = s[i - 1], b = s[i], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1, L = 2.6;
-        const k = (d - L) / d;
-        if (i > 1) { a.x += dx * k * 0.5; a.y += dy * k * 0.5; b.x -= dx * k * 0.5; b.y -= dy * k * 0.5; }
-        else { b.x -= dx * k; b.y -= dy * k; }
-      }
-    // the scarf never falls below the ankles
-    for (const n of s) n.y = Math.min(n.y, this.y - 2);
+  stepChains(q, w) {
+    let J;
+    try { J = skeleton(q).joints; } catch { return; }
+    const back = -Math.cos(this.face), X = this.x, Y = this.y, floor = this.y - 2;
+    const wind = back * 6 + Math.sin(w.time * 3) * 4;
+    const c = this.chains;
+    c.scarf.step(X + J.neck[0] + back, Y + J.neck[1] + 2, wind, floor);
+    c.hair.step(X + J.crown[0] + back * 2, Y + J.crown[1] + 2, wind * 0.8, floor);
+    c.tailN.step(X + J.hipN[0] + back * 2, Y + J.hipN[1] - 2, wind * 0.6, floor);
+    c.tailF.step(X + J.hipF[0] + back * 2, Y + J.hipF[1] - 2, wind * 0.6, floor);
   }
-  drawScarf(rd) {
-    const s = this.scarf;
-    if (!s) return;
-    for (let i = 0; i < s.length - 1; i++) {
-      const a = s[i], b = s[i + 1], n = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y)) + 1;
-      const c = i < 2 ? R.aether[6] : i < 5 ? R.aether[5] : R.aether[4];
-      for (let k = 0; k <= n; k++) {
-        const x = a.x + ((b.x - a.x) * k) / n, y = a.y + ((b.y - a.y) * k) / n;
-        rd.put(x, y, c); rd.put(x, y + 1, i < 5 ? R.aether[4] : R.aether[3]);
-        if (i > 4) rd.light(x, y, R.aether[4], 0.35);
-      }
-    }
+  drawChains(rd, bias) {
+    const c = this.chains;
+    c.tailF.draw(rd, bias); c.tailN.draw(rd, bias); c.hair.draw(rd, bias); c.scarf.draw(rd, bias);
   }
 }
 
 // ------------------------------------------------------------ the aether lance (skill projectile)
 class Lance {
-  constructor(x, y, a) {
-    this.x = x; this.y = y; this.a = a; this.t = 0; this.hit = new Set(); this.dead = false; this.trail = [];
+  constructor(x, y, a, z = 0) {
+    this.x = x; this.y = y; this.a = a; this.z = z; this.t = 0; this.hit = new Set(); this.dead = false; this.trail = [];
   }
   update(dt, w) {
     this.t += dt;
@@ -543,12 +492,12 @@ class Lance {
     if (this.trail.length > 10) this.trail.shift();
     this.x += Math.cos(this.a) * sp * dt;
     this.y += Math.sin(this.a) * sp * dt;
-    if (w.level.solidAt(this.x, this.y) || this.t > 0.55) { this.dead = true; w.decals.push(ringDecal(this.x, this.y, R.aether[5], 0.3, 26)); return; }
+    if (w.level.solidAt(this.x, this.y) || w.level.heightAt(this.x, this.y) > this.z + 6 || this.t > 0.55) { this.dead = true; w.decals.push(ringDecal(this.x, this.y, R.aether[5], 0.3, 26)); return; }
     for (const e of w.enemies) {
       if (!e.alive || e.spawning || this.hit.has(e)) continue;
       if (Math.hypot(e.x - this.x, e.y - this.y) < 16 + e.r) {
         this.hit.add(e);
-        e.takeHit(w, { dmg: 22, daze: 28, knock: 140, dir: this.a, heavy: true, crit: false, from: this });
+        e.takeHit(w, { dmg: Math.round(22 * w.game.stats.dmg), daze: 28, knock: 140, dir: this.a, heavy: true, crit: false, from: this });
         w.spawnFx(hitSpark, { x: e.x, y: e.y, palette: FXPAL.aether, height: 20 }, e.y + 2);
         w.hitstop(0.05); w.shake(3); sfx("hit", true); w.addCombo();
       }
@@ -572,7 +521,7 @@ export function angDiff(a, b) { let d = a - b; while (d > Math.PI) d -= Math.PI 
 export function turnToward(a, b, k) { const d = angDiff(b, a); return a + Math.max(-k, Math.min(k, d)); }
 export function ringDecal(x, y, c, life, R0) {
   return {
-    t: 0, life,
+    t: 0, life, x, y,
     draw(rd) {
       const u = this.t / life, r = R0 * (0.2 + u * 0.8), a = 1 - u;
       for (let i = 0; i < 64; i++) {
@@ -585,7 +534,7 @@ export function ringDecal(x, y, c, life, R0) {
 export function dustDecal(x, y, n) {
   const ps = Array.from({ length: n }, () => ({ x: x + (Math.random() - 0.5) * 8, y: y + (Math.random() - 0.5) * 3, vx: (Math.random() - 0.5) * 20, vy: -Math.random() * 6 }));
   return {
-    t: 0, life: 0.4,
+    t: 0, life: 0.4, x, y,
     draw(rd) {
       const u = this.t / this.life;
       for (const p of ps) rd.put(p.x + p.vx * this.t, p.y + p.vy * this.t, R.stone[7], 1 - u);

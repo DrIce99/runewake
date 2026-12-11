@@ -6,11 +6,16 @@ import { World } from "./game/world.js";
 import { Player } from "./game/player.js";
 import { buildHome, buildCity, buildArena, buildDungeon } from "./game/scenes.js";
 import { FRAGMENTS } from "./game/story.js";
+import { DEFAULT_LOADOUT, MOVES, SKILLS, ULTS, MAX_LEVEL, xpFor, statsFor } from "./game/moves.js";
+import { actorFromPose } from "./game/world.js";
+import * as levelUpFx from "../vendor/pixelfx/fx/ui/level-up.js";
+import { RAMPS } from "./palette.js";
 import { UI } from "./ui.js";
 
 const SAVE_KEY = "runewake-save-v1";
 const SETTINGS_KEY = "runewake-settings-v1";
-const fresh = () => ({ fragments: [], shards: 0, bestWave: 0, deepest: 0, started: false, runSeed: (Math.random() * 1e6) | 0 });
+const fresh = () => ({ fragments: [], shards: 0, bestWave: 0, deepest: 0, started: false, runSeed: (Math.random() * 1e6) | 0,
+  level: 1, xp: 0, loadout: structuredClone(DEFAULT_LOADOUT), owned: ["lancia", "rintocco"] });
 
 class Game {
   constructor() {
@@ -40,6 +45,32 @@ class Game {
 
   load() {
     try { return { ...fresh(), ...JSON.parse(localStorage.getItem(SAVE_KEY) ?? "{}") }; } catch { return fresh(); }
+  }
+  get stats() { return statsFor(this.save.level); }
+  /** Experience from a kill; levels up as many times as it covers. */
+  gainXP(n, from) {
+    const s = this.save;
+    if (s.level >= MAX_LEVEL) return;
+    s.xp += n;
+    const p = this.world?.player;
+    if (p && from) this.world.number(from.x, from.y - 56, `+${n} XP`, "xp", from.h ?? 0);
+    while (s.level < MAX_LEVEL && s.xp >= xpFor(s.level)) {
+      s.xp -= xpFor(s.level);
+      s.level++;
+      this.levelUp();
+    }
+    this.persist();
+  }
+  levelUp() {
+    const w = this.world, p = w?.player, L = this.save.level, st = statsFor(L);
+    const news = [...Object.entries(MOVES), ...Object.entries(SKILLS), ...Object.entries(ULTS)].filter(([, m]) => m.unlock === L).map(([, m]) => m.name);
+    sfx("wave");
+    this.ui.banner(`Livello ${L}`, news.length ? `Nuovo alla Forgia: ${news.join(", ")}` : `Vita ${st.maxHp}, danno +${Math.round((st.dmg - 1) * 100)}%`);
+    if (!p) return;
+    const gain = st.maxHp - p.maxHp;
+    p.maxHp = st.maxHp;
+    p.hp = Math.min(p.maxHp, p.hp + gain + Math.round(p.maxHp * 0.3));
+    w.spawnFx(levelUpFx, { x: p.x, y: p.y, palette: RAMPS.aether, actor: actorFromPose(p.finalPose(), p.skin), seed: L }, p.y + 2, { follow: () => [p.x, p.y], dy: 2, real: true });
   }
   loadSettings() {
     const def = { aim: "mouse", bindings: structuredClone(DEFAULT_BINDINGS) };
@@ -94,6 +125,7 @@ class Game {
     const prev = this.world?.player;
     const p = new Player(sp.x, sp.y);
     p.face = sp.face ?? Math.PI / 2;
+    p.maxHp = this.stats.maxHp; p.hp = p.maxHp;
     if (prev && prev.alive && this.state === "play") { p.hp = prev.hp; p.aether = prev.aether; p.flux = prev.flux; }
     w.player = p;
     w.snapCamera();
@@ -136,7 +168,7 @@ class Game {
   drawLock(w) {
     const rd = this.rd, p = w.player, t = p.lock;
     if (!t || !t.alive) return;
-    const x = Math.round(t.x), y = Math.round(t.y - 20), r = 13 + Math.round(Math.sin(w.time * 8));
+    const x = Math.round(t.x), y = Math.round(t.y - (t.h ?? 0) - 20), r = 13 + Math.round(Math.sin(w.time * 8));
     const c = t.state === "stagger" ? 0xff3db6f2 : 0xffd8f03f;
     for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]])
       for (let i = 0; i < 4; i++) {

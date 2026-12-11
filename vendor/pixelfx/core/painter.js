@@ -49,7 +49,11 @@ export class Painter {
     if (a < 1 && a <= BAYER[((sy & 3) << 2) | (sx & 3)]) return;
     const x = sx - this.ox, y = sy - this.oy;
     if (x < 0 || y < 0 || x >= this.w || y >= this.h) return;
-    this.C[y * this.w + x] = c;
+    const i = y * this.w + x, D = this.frame.depth;
+    // Runewake patch: an optional depth buffer. A frame with `depth` keeps, per pixel, how near the camera the
+    // drawn surface is; the caller sets frame.depthBase so that depth = depthBase - sy (ground y + height).
+    if (D) { const d = this.frame.depthFlat ? sy + this.frame.depthZ : this.frame.depthBase - sy; if (d < D[i]) return; D[i] = d; }
+    this.C[i] = c;
   }
   add(sx, sy, c, k = 1) {
     k *= this.fade * this.lightK;
@@ -71,6 +75,7 @@ export class Painter {
     if (!c || a <= 0.004) return;
     const x = sx - this.ox, y = sy - this.oy;
     if (x < 0 || y < 0 || x >= this.w || y >= this.h) return;
+    if (this.frame.depth && (this.frame.depthFlat ? sy + this.frame.depthZ : this.frame.depthBase - sy) < this.frame.depth[y * this.w + x]) return; // Runewake patch: hidden translucency
     const i = y * this.w + x, d = this.C[i], da = (d >>> 24) / 255, oa = a + da * (1 - a), k = a / oa;
     const ch = (s) => ((((c >>> s) & 255) * k + ((d >>> s) & 255) * (1 - k)) & 255);
     this.C[i] = (((oa * 255) & 255) << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0);

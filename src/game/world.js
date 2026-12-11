@@ -5,7 +5,7 @@ import { T } from "../engine/level.js";
 import { W, H } from "../engine/renderer.js";
 import { C, R, RAMPS } from "../palette.js";
 import { sfx } from "../engine/audio.js";
-import { mixC } from "./body.js";
+import { mixC, outfitPixel } from "./body.js";
 
 export class World {
   constructor(game, scene) {
@@ -29,6 +29,8 @@ export class World {
     this.flowT = 0;
     this.combo = 0;
     this.comboT = 0;
+    this.timers = [];
+    this.timeStop = 0;
     this.player = null;
   }
 
@@ -38,12 +40,14 @@ export class World {
   kick(dx, dy) { this.cam.kx += dx; this.cam.ky += dy; }
   slowmo(k, t) { this.slow = { k, t }; }
   impact(x, y, dur = 0.12, color = C.osso) { this.game.rd.impactFrame(x, y, dur, color); }
-  number(x, y, v, kind = "n") {
-    this.numbers.push({ x: x + (Math.random() - 0.5) * 10, y, v, kind, t: 0, vx: (Math.random() - 0.5) * 30 });
+  number(x, y, v, kind = "n", z = 0) {
+    this.numbers.push({ x: x + (Math.random() - 0.5) * 10, y: y - z, v, kind, t: 0, vx: (Math.random() - 0.5) * 30 });
   }
+  /** Ground height under a point: what stands there is drawn lifted by it. */
+  zAt(x, y) { return Math.round(this.level.heightAt(x, y)); }
   spawnFx(mod, o = {}, sortY = o.y ?? 0, extra = {}) {
     const fx = createFx(mod, o);
-    const rec = { fx, sortY, ...extra };
+    const rec = { fx, sortY, z: extra.z ?? this.zAt(o.x ?? 0, sortY), ...extra };
     this.fx.push(rec);
     return rec;
   }
@@ -61,6 +65,8 @@ export class World {
     this.game.ui.combo(this.combo);
   }
   callout(text, kind) { this.game.ui.callout(text, kind); }
+  /** Run fn after t seconds of world time (paused by hitstop, slowed by slow-mo, like the effects). */
+  later(t, fn) { this.timers.push({ t, fn }); }
 
   // ------------------------------------------------------------ queries
   nearestEnemy(x, y, maxD = 1e9, filter = () => true) {
@@ -91,7 +97,7 @@ export class World {
         const nx = x + dx, ny = y + dy;
         if (nx < 0 || ny < 0 || nx >= L.w || ny >= L.h) continue;
         const j = ny * L.w + nx;
-        if (f[j] !== -1 || L.solid(nx, ny)) continue;
+        if (f[j] !== -1 || !L.canStep(x, y, nx, ny)) continue;
         f[j] = d + 1;
         q[t++] = j;
       }
@@ -105,7 +111,8 @@ export class World {
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
       const nx = tx + dx, ny = ty + dy;
       if (nx < 0 || ny < 0 || nx >= L.w || ny >= L.h) continue;
-      if (dx && dy && (L.solid(tx + dx, ty) || L.solid(tx, ty + dy))) continue;
+      if (dx && dy && (!L.canStep(tx, ty, tx + dx, ty) || !L.canStep(tx, ty, tx, ty + dy))) continue;
+      if (!dx || !dy) { if (!L.canStep(tx, ty, nx, ny)) continue; }
       const d = f[ny * L.w + nx];
       if (d >= 0 && d < bd) { bd = d; best = [(nx + 0.5) * T - x, (ny + 0.5) * T - y]; }
     }
@@ -127,7 +134,14 @@ export class World {
     if (this.flowT <= 0 && this.player) { this.updateFlow(); this.flowT = 0.25; }
 
     this.player?.update(pdt, this, rdt);
-    for (const e of this.enemies) e.update(edt, this);
+    // Tempo fermo: the Hexborn and their shots stand still, Wren does not
+    if (this.timeStop > 0) this.timeStop -= rdt;
+    const frozen = this.timeStop > 0;
+    for (const e of this.enemies) e.update(frozen ? 0 : edt, this);
+    for (const tm of this.timers) tm.t -= edt;
+    const due = this.timers.filter((tm) => tm.t <= 0);
+    this.timers = this.timers.filter((tm) => tm.t > 0);
+    for (const tm of due) tm.fn();
     this.enemies = this.enemies.filter((e) => !e.gone);
     // soft separation between bodies
     const bodies = [this.player, ...this.enemies.filter((e) => e.alive)].filter(Boolean);
@@ -140,7 +154,7 @@ export class World {
           if (!b.phasing) { const m = this.level.move(b.x, b.y, nx * push, ny * push); b.x = m.x; b.y = m.y; }
         }
       }
-    for (const p of this.projectiles) p.update(edt, this);
+    for (const p of this.projectiles) p.update(frozen && p.owner && !p.mine ? 0 : edt, this);
     this.projectiles = this.projectiles.filter((p) => !p.dead);
     for (const p of this.pickups) p.update(edt, this);
     this.pickups = this.pickups.filter((p) => !p.dead);
@@ -166,7 +180,7 @@ export class World {
     if (this.game.settings.aim === "mouse") { lookX = (inp.mx - W / 2) * 0.12; lookY = (inp.my - H / 2) * 0.12; }
     else if (p.lock) { lookX = (p.lock.x - p.x) * 0.3; lookY = (p.lock.y - p.y) * 0.3; }
     else { lookX = Math.cos(p.face) * 14; lookY = Math.sin(p.face) * 10; }
-    const tx = p.x - W / 2 + lookX, ty = p.y - 20 - H / 2 + lookY;
+    const tx = p.x - W / 2 + lookX, ty = p.y - (p.h ?? 0) - 20 - H / 2 + lookY;
     const s = 1 - Math.pow(0.0008, dt);
     cam.x += (tx - cam.x) * s;
     cam.y += (ty - cam.y) * s;
@@ -179,7 +193,7 @@ export class World {
   snapCamera() {
     const p = this.player, L = this.level;
     this.cam.x = Math.max(0, Math.min(L.pw - W, p.x - W / 2));
-    this.cam.y = Math.max(-40, Math.min(L.ph - H, p.y - 20 - H / 2));
+    this.cam.y = Math.max(-40, Math.min(L.ph - H, p.y - this.zAt(p.x, p.y) - 20 - H / 2));
     if (L.pw <= W) this.cam.x = (L.pw - W) / 2;
     if (L.ph <= H) this.cam.y = (L.ph - H) / 2 - 10;
   }
@@ -192,34 +206,45 @@ export class World {
     const L = this.level;
     rd.blitWorld(L.floor, L.pw, L.ph, "color");
     rd.blitWorld(L.lightBuf, L.pw, L.ph, "light");
-    // floor decals: telegraph zones, scorch, rings
-    for (const d of this.decals) d.draw(rd, this);
+    // everything that stands on the ground is drawn lifted by the ground's height, and depth-tested:
+    // depth = ground y + height, so walls, terraces, bodies and spells hide each other pixel by pixel
+    const f = rd.frame;
+    const lift = (z, fn) => { z = Math.round(z || 0); f.oy += z; fn(); f.oy -= z; };
+    for (const d of this.decals) { const z = this.zAt(d.x ?? 0, d.y ?? 0); rd.flat(z); lift(z, () => d.draw(rd, this)); }
     this.scene.drawFloor?.(rd, this);
-    for (const e of this.enemies) e.drawFloor?.(rd, this);
-    this.player?.drawFloor?.(rd, this);
+    for (const e of this.enemies) { rd.flat(Math.round(e.h)); lift(e.h, () => e.drawFloor?.(rd, this)); }
+    if (this.player) { rd.flat(Math.round(this.player.h)); lift(this.player.h, () => this.player.drawFloor?.(rd, this)); }
 
     const items = [];
     const x0 = rd.ox - 40, x1 = rd.ox + W + 40, y0 = rd.oy - 20, y1 = rd.oy + H + 120;
-    for (const s of L.strips) if (s.sortY > y0 && s.y < rd.oy + H && s.x < x1 && s.x + s.w > x0) items.push({ y: s.sortY, d: () => rd.blitSprite(s) });
-    for (const p of this.props) if (p.y > y0 && p.y < y1) items.push({ y: p.y, d: () => p.draw(rd, this) });
-    for (const p of this.pickups) items.push({ y: p.y, d: () => p.draw(rd, this) });
-    for (const e of this.enemies) items.push({ y: e.y, d: () => e.draw(rd, this) });
-    for (const p of this.projectiles) items.push({ y: p.y, d: () => p.draw(rd, this) });
-    if (this.player) items.push({ y: this.player.y, d: () => this.player.draw(rd, this) });
-    for (const f of this.fx) items.push({ y: f.sortY, d: () => { f.fx.draw(rd.frame); } });
+    for (const s of L.strips) if (s.sortY > y0 && s.y < rd.oy + H && s.x < x1 && s.x + s.w > x0) items.push({ y: s.sortY, strip: true, d: () => rd.blitSprite(s) });
+    for (const p of this.props) if (p.y > y0 && p.y < y1) items.push({ y: p.y, z: p.z ?? this.zAt(p.x, p.y - 1), d: () => p.draw(rd, this) });
+    for (const p of this.pickups) items.push({ y: p.y, z: p.h, d: () => p.draw(rd, this) });
+    for (const e of this.enemies) items.push({ y: e.y, z: e.h, d: () => e.draw(rd, this) });
+    for (const p of this.projectiles) items.push({ y: p.y, z: p.z, d: () => p.draw(rd, this) });
+    if (this.player) items.push({ y: this.player.y, z: this.player.h, d: () => this.player.draw(rd, this) });
+    for (const fx of this.fx) items.push({ y: fx.sortY, z: fx.z, d: () => { fx.fx.draw(rd.frame); } });
     this.scene.drawables?.(rd, this, items);
     items.sort((a, b) => a.y - b.y);
-    for (const it of items) it.d();
-
+    for (const it of items) {
+      if (it.strip) { it.d(); continue; }
+      const z = Math.round(it.z || 0);
+      rd.anchor(it.y, z);
+      z ? lift(z, it.d) : it.d();
+    }
+    rd.top();
     this.player?.drawXray?.(rd, this);
+
     const p = rd.p;
     p.reset(); p.place(0, 0);
-    for (const e of this.enemies) e.drawOverhead?.(rd, this);
+    rd.top();
+    for (const e of this.enemies) lift(e.h, () => { p.reset(); p.place(0, 0); e.drawOverhead?.(rd, this); });
+    p.reset(); p.place(0, 0);
     for (const n of this.numbers) {
       const crit = n.kind === "crit", a = n.t > 0.6 ? 1 - (n.t - 0.6) / 0.3 : 1;
-      const col = n.kind === "hurt" ? C.hexm : crit ? C.sigillo : n.kind === "daze" ? R.seal[5] : C.osso;
+      const col = n.kind === "hurt" ? C.hexm : crit ? C.sigillo : n.kind === "xp" ? R.aether[5] : n.kind === "daze" ? R.seal[5] : C.osso;
       const scale = crit && n.t < 0.12 ? 2 : 1;
-      p.text(String(n.v), Math.round(n.x), Math.round(n.y), col, { font: "big", align: "center", outline: C.notte, scale, a });
+      p.text(String(n.v), Math.round(n.x), Math.round(n.y), col, { font: n.kind === "xp" ? "mini" : "big", align: "center", outline: C.notte, scale, a });
     }
     this.scene.drawOverlay?.(rd, this);
   }
@@ -234,7 +259,7 @@ export function actorFromPose(pose, skin) {
   for (let i = 0; i < r.n; i++) {
     const j = (r.ys[i] - y0) * w + (r.xs[i] - x0), c = r.color[i] >>> 0;
     data[j] = 1;
-    pixels[j] = skin.map.get(c) ?? c;
+    pixels[j] = skin.outfit ? outfitPixel(r, i, skin)[0] : skin.map.get(c) ?? c;
   }
   return { mask: { w, h, data }, pixels, x: x0, y: y0, w, h, k: 2, head: [0, y0], chest: [0, -26] };
 }

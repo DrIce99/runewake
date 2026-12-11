@@ -15,7 +15,7 @@ import * as muzzle from "../../vendor/pixelfx/fx/projectiles/muzzle-pistol.js";
 import * as hitSpark from "../../vendor/pixelfx/fx/impacts/hit-spark.js";
 import { sparkle } from "../../vendor/pixelfx/core/index.js";
 import * as P from "./poses.js";
-import { drawBody, SKINS } from "./body.js";
+import { drawBody, OUTFITS as SKINS } from "./body.js";
 import { FXPAL, actorFromPose } from "./world.js";
 import { angDiff, turnToward, ringDecal } from "./player.js";
 import { C, R, RAMPS } from "../palette.js";
@@ -26,22 +26,22 @@ const withWeapon = (track, extra) => track.map(([t, q, h]) => [t, { ...q, ...ext
 
 export const TYPES = {
   husk: {
-    name: "Mutaforma", skin: SKINS.husk, idle: P.CLAW_IDLE, hp: 55, speed: 56, r: 6, dazeMax: 45, interrupt: true, range: 30,
+    name: "Mutaforma", xp: 10, skin: SKINS.husk, idle: P.CLAW_IDLE, hp: 55, speed: 56, r: 6, dazeMax: 45, interrupt: true, range: 30,
     attacks: [{ mod: claw, track: claw.act.poses, color: "gold", windup: 0.55, reach: 36, arc: 1.7, dmg: 13, lunge: 130, cd: [0.9, 1.7], fx: true }],
   },
   lancer: {
-    name: "Lanciere", skin: SKINS.lancer, idle: P.SPEAR_IDLE, hp: 80, speed: 46, r: 6, dazeMax: 70, armor: true, range: 70,
+    name: "Lanciere", xp: 16, skin: SKINS.lancer, idle: P.SPEAR_IDLE, hp: 80, speed: 46, r: 6, dazeMax: 70, armor: true, range: 70,
     attacks: [
       { mod: thrust, track: withWeapon(thrust.act.poses, { weapon: "spear", two: true }), color: "hex", windup: 0.7, reach: 78, arc: 0.6, dmg: 22, lunge: 300, cd: [1.4, 2.2], fx: false, lungeLine: true },
       { mod: sweep, track: sweep.act.poses, color: "gold", windup: 0.55, reach: 50, arc: 7, dmg: 15, cd: [1.2, 2], fx: true, close: 40 },
     ],
   },
   gunner: {
-    name: "Cecchino", skin: SKINS.gunner, idle: P.GUN_IDLE, hp: 38, speed: 60, r: 6, dazeMax: 35, interrupt: true, range: 190, keep: 120,
+    name: "Cecchino", xp: 12, skin: SKINS.gunner, idle: P.GUN_IDLE, hp: 38, speed: 60, r: 6, dazeMax: 35, interrupt: true, range: 190, keep: 120,
     attacks: [{ kind: "burst", color: "gold", windup: 0.6, shots: 3, gap: 0.15, dmg: 9, speed: 190, cd: [1.6, 2.6] }],
   },
   warden: {
-    name: "Custode del Rintocco", skin: SKINS.warden, idle: P.GREAT_IDLE, hp: 520, speed: 46, r: 9, dazeMax: 220, armor: true, boss: true, range: 56,
+    name: "Custode del Rintocco", xp: 120, skin: SKINS.warden, idle: P.GREAT_IDLE, hp: 520, speed: 46, r: 9, dazeMax: 220, armor: true, boss: true, range: 56,
     attacks: [
       { mod: slash, track: withWeapon(slash.act.poses, { weapon: "greatsword", two: true }), color: "gold", windup: 0.5, reach: 58, arc: 1.9, dmg: 16, lunge: 110, cd: [0.1, 0.2], fx: true, next: 1 },
       { mod: double, track: withWeapon(double.act.poses, { weapon: "greatsword", two: true }), color: "gold", windup: 0.32, reach: 58, arc: 1.9, dmg: 14, lunge: 90, cd: [0.9, 1.4], fx: true },
@@ -57,7 +57,9 @@ export class Enemy {
     const T = TYPES[type];
     this.type = type; this.T = T; this.id = ++uid;
     this.x = x; this.y = y; this.r = T.r; this.vx = 0; this.vy = 0;
-    this.hp = T.hp * (w?.hpScale ?? 1); this.maxHp = this.hp;
+    this.hpScale = w?.hpScale ?? 1;
+    this.hp = T.hp * this.hpScale; this.maxHp = this.hp;
+    this.slowT = 0;
     this.daze = 0;
     this.face = Math.PI / 2;
     this.alive = true; this.gone = false;
@@ -69,6 +71,7 @@ export class Enemy {
     this.anim = { track: [[0, T.idle]], t: 0 };
     this.shownBar = 0;
     this.stun = null;
+    this.h = w?.level ? w.level.heightAt(x, y) : 0;
     this.dmgScale = w?.dmgScale ?? 1;
   }
   get pose() { return this.curPose ?? this.T.idle; }
@@ -76,6 +79,9 @@ export class Enemy {
   // ------------------------------------------------------------ AI
   update(dt, w) {
     if (!this.alive) return;
+    this.h = w.level.heightAt(this.x, this.y);
+    if (dt === 0) return; // time stopped
+    if (this.slowT > 0) { this.slowT -= dt; dt *= 0.4; }
     this.t += dt;
     this.flash = Math.max(0, this.flash - dt);
     this.shownBar = Math.max(0, this.shownBar - dt);
@@ -227,7 +233,9 @@ export class Enemy {
       while (A.shots <= k && A.shots < a.shots) {
         A.shots++;
         const mx = this.x + Math.cos(this.face) * 16, my = this.y + Math.sin(this.face) * 6;
-        w.projectiles.push(new Bolt(mx, my, this.face + (Math.random() - 0.5) * 0.12, a.speed, Math.round(a.dmg * this.dmgScale), a.color, this));
+        const bolt = new Bolt(mx, my, this.face + (Math.random() - 0.5) * 0.12, a.speed, Math.round(a.dmg * this.dmgScale), a.color, this);
+        bolt.z = this.h;
+        w.projectiles.push(bolt);
         w.spawnFx(muzzle, { x: mx, y: my, flip: Math.cos(this.face) < 0, angle: Math.cos(this.face) < 0 ? this.face + Math.PI : this.face, palette: FXPAL.seal, height: 0 }, my + 4);
         sfx("shot");
         this.vx -= Math.cos(this.face) * 20; this.vy -= Math.sin(this.face) * 20;
@@ -244,7 +252,7 @@ export class Enemy {
     this.hp -= dmg;
     this.flash = 0.08;
     this.shownBar = 2.5;
-    w.number(this.x, this.y - 44, dmg, h.crit || staggered ? "crit" : "n");
+    w.number(this.x, this.y - 44, dmg, h.crit || staggered ? "crit" : "n", this.h);
     if (this.hp <= 0) return this.die(w, h);
     if (!staggered) {
       this.daze += h.daze;
@@ -289,6 +297,7 @@ export class Enemy {
     w.hitstop(this.T.boss ? 0.25 : 0.08);
     if (this.T.boss) { w.impact(this.x, this.y - 20, 0.2, C.hexm); w.slowmo(0.25, 1); }
     w.decals.push(ringDecal(this.x, this.y, C.hexm, 0.5, 40));
+    w.game.gainXP(Math.round(this.T.xp * this.hpScale), this);
     w.onKill?.(this);
     w.scene.onKill?.(w, this);
   }
@@ -334,7 +343,8 @@ export class Enemy {
     }
     if (this.state === "stagger") outline = R.seal[3];
     const alpha = this.state === "spawn" ? Math.min(1, this.t / 0.7) : 1;
-    drawBody(rd, q, this.x, this.y, this.T.skin, { flash, outline, outlineK, alpha });
+    const tint = w.timeStop > 0 ? [R.stone[7], 0.65] : this.slowT > 0 ? [R.aether[5], 0.3] : null;
+    drawBody(rd, q, this.x, this.y, this.T.skin, { flash, outline, outlineK, alpha, tint });
     if ((this.state === "windup") && this.atk.tau > -0.26 && this.atk.tau < -0.1) {
       const p = rd.p; p.reset(); p.place(0, 0);
       const col = this.atk.a.color === "gold" ? GOLD : HEXC;
@@ -373,7 +383,7 @@ export class Bolt {
     if (this.trail.length > 6) this.trail.shift();
     this.x += Math.cos(this.a) * this.speed * dt;
     this.y += Math.sin(this.a) * this.speed * dt;
-    if (w.level.solidAt(this.x, this.y) || this.t > 2.5) { this.dead = true; return; }
+    if (w.level.solidAt(this.x, this.y) || w.level.heightAt(this.x, this.y) > (this.z ?? 0) + 6 || this.t > 2.5) { this.dead = true; return; }
     if (this.mine) {
       for (const e of w.enemies)
         if (e.alive && !e.spawning && Math.hypot(e.x - this.x, e.y - this.y) < e.r + 8) {

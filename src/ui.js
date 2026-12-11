@@ -2,6 +2,7 @@
 import { FRAGMENTS } from "./game/story.js";
 import { sfx } from "./engine/audio.js";
 import { ACTIONS, DEFAULT_BINDINGS, codeLabel } from "./engine/input.js";
+import { MOVES, SKILLS, ULTS, MAX_LEVEL, xpFor } from "./game/moves.js";
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
@@ -43,6 +44,9 @@ export class UI {
     document.querySelectorAll("#charges b").forEach((b, i) => b.classList.toggle("on", i < p.dashCharges));
     this.root.classList.toggle("low", hp < 0.3 && p.alive);
     this.keyLabels();
+    const sv = this.game.save;
+    $("#lvl").textContent = sv.level;
+    $("#xp i").style.width = (sv.level >= MAX_LEVEL ? 100 : (sv.xp / xpFor(sv.level)) * 100) + "%";
     this.root.classList.toggle("in-combat", !!scene.combat);
   }
   keyLabels() {
@@ -252,6 +256,7 @@ export class UI {
       <h3>Pausa</h3>
       <nav>
         <button data-a="resume">Riprendi</button>
+        <button data-a="forge">Equipaggiamento</button>
         <button data-a="settings">Comandi e impostazioni</button>
         <button data-a="archive">Archivio dei frammenti</button>
         ${inRun ? `<button data-a="leave">Abbandona e torna in città</button>` : ""}
@@ -259,6 +264,7 @@ export class UI {
       m.querySelector("[data-a=resume]").onclick = () => { sfx("ui"); this.closeMenu(); };
       m.querySelector("[data-a=settings]").onclick = () => { sfx("ui"); this.settings(() => this.pause2()); };
       m.querySelector("[data-a=archive]").onclick = () => this.archive(() => this.pause2());
+      m.querySelector("[data-a=forge]").onclick = () => { sfx("ui"); this.forge(false, () => this.pause2()); };
       m.querySelector("[data-a=leave]")?.addEventListener("click", () => { this.closeMenu(); this.game.goto("city", this.game.world.scene.name); });
     });
   }
@@ -282,6 +288,78 @@ export class UI {
       }));
       m.querySelector("[data-a=back]").onclick = () => { sfx("ui"); back ? back() : this.closeMenu(); };
     });
+  }
+  /** The Forge: combo slots, ability and ultimate. Forging new ones (spending shards) only at home. */
+  forge(atForge, back) {
+    const g = this.game, sv = g.save, L = sv.level, lo = sv.loadout;
+    this.forgeTab ??= "combo";
+    this.forgeSlot ??= 0;
+    const tab = this.forgeTab, again = () => this.forge(atForge, back);
+    const need = L >= MAX_LEVEL ? "livello massimo" : `${sv.xp} su ${xpFor(L)} esperienza`;
+    let body = "";
+    if (tab === "combo") {
+      const slots = [0, 1, 2, 3].map((i) => {
+        const m = MOVES[lo.combo[i]];
+        return `<button class="slot-pick ${m ? "" : "empty"}" data-slot="${i}" aria-pressed="${i === this.forgeSlot}"><b>${i + 1}</b><span>${m ? m.name : "vuoto"}</span></button>`;
+      }).join("");
+      const entries = Object.entries(MOVES).map(([id, m]) => {
+        const locked = L < m.unlock, here = lo.combo[this.forgeSlot] === id;
+        const hits = m.hits.length > 1 ? `${m.hits.length} colpi` : m.heavy ? "pesante" : "1 colpo";
+        const btn = locked ? `<button class="act" disabled>Dal livello ${m.unlock}</button>` : here ? `<button class="act" disabled>Nello slot ${this.forgeSlot + 1}</button>` : `<button class="act equip" data-move="${id}">Metti nello slot ${this.forgeSlot + 1}</button>`;
+        return `<div class="entry ${locked ? "locked" : ""} ${here ? "on" : ""}"><h5>${m.name} <span class="meta">${hits}</span></h5>${btn}<p>${m.desc}</p></div>`;
+      }).join("");
+      body = `<p class="hint">Scegli uno slot, poi la mossa. La combo si ferma al primo slot vuoto; l'ultimo colpo chiude la sequenza.</p>
+        <div class="slots">${slots}</div>
+        ${this.forgeSlot > 0 && lo.combo[this.forgeSlot] ? `<p><button class="act" data-clear="1">Svuota lo slot ${this.forgeSlot + 1}</button></p>` : ""}
+        <div class="catalog">${entries}</div>`;
+    } else {
+      const isSkill = tab === "skill", table = isSkill ? SKILLS : ULTS, cur = isSkill ? lo.skill : lo.ult;
+      const entries = Object.entries(table).map(([id, m]) => {
+        const owned = sv.owned.includes(id), locked = L < m.unlock;
+        let btn;
+        if (cur === id) btn = `<button class="act" disabled>Equipaggiata</button>`;
+        else if (owned) btn = `<button class="act equip" data-equip="${id}">Equipaggia</button>`;
+        else if (locked) btn = `<button class="act" disabled>Dal livello ${m.unlock}</button>`;
+        else if (!atForge) btn = `<button class="act" disabled>Forgiala a casa</button>`;
+        else btn = `<button class="act buy" data-buy="${id}" ${sv.shards < m.price ? "disabled" : ""}>Forgia: ${m.price} frammenti</button>`;
+        const meta = isSkill ? `${m.cost} Etere` : "Flusso pieno";
+        return `<div class="entry ${locked && !owned ? "locked" : ""} ${cur === id ? "on" : ""}"><h5>${m.name} <span class="meta">${meta}</span></h5>${btn}<p>${m.desc}</p></div>`;
+      }).join("");
+      body = `<p class="hint">${isSkill ? `Si lancia con ${codeLabel(g.settings.bindings.skill[0])}. L'Etere si ricarica colpendo, schivando e parando.` : `Si scatena con ${codeLabel(g.settings.bindings.ult[0])} quando il Flusso è pieno.`}</p><div class="catalog">${entries}</div>`;
+    }
+    this.openMenu("forge", `
+      <h3>${atForge ? "Forgia" : "Equipaggiamento"}</h3>
+      <p class="sub">Livello ${L}, ${need}. Frammenti: ${sv.shards}.</p>
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" data-tab="combo" aria-selected="${tab === "combo"}">Combo</button>
+        <button class="tab" role="tab" data-tab="skill" aria-selected="${tab === "skill"}">Abilità</button>
+        <button class="tab" role="tab" data-tab="ult" aria-selected="${tab === "ult"}">Suprema</button>
+      </div>
+      ${body}
+      <nav class="row"><button data-a="back">Chiudi</button></nav>`, (m) => {
+      const save = () => { g.persist(); sfx("confirm"); again(); };
+      m.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => { this.forgeTab = b.dataset.tab; sfx("ui"); again(); }));
+      m.querySelectorAll("[data-slot]").forEach((b) => (b.onclick = () => {
+        const i = Number(b.dataset.slot);
+        // a slot after an empty one would never be reached: pick the first empty instead
+        const firstEmpty = lo.combo.findIndex((id) => !MOVES[id]);
+        this.forgeSlot = firstEmpty !== -1 && i > firstEmpty ? firstEmpty : i;
+        sfx("ui"); again();
+      }));
+      m.querySelectorAll("[data-move]").forEach((b) => (b.onclick = () => { lo.combo[this.forgeSlot] = b.dataset.move; save(); }));
+      m.querySelector("[data-clear]")?.addEventListener("click", () => { lo.combo = lo.combo.slice(0, this.forgeSlot); save(); });
+      m.querySelectorAll("[data-equip]").forEach((b) => (b.onclick = () => { lo[tab === "skill" ? "skill" : "ult"] = b.dataset.equip; save(); }));
+      m.querySelectorAll("[data-buy]").forEach((b) => (b.onclick = () => {
+        const id = b.dataset.buy, item = (tab === "skill" ? SKILLS : ULTS)[id];
+        if (sv.shards < item.price) return;
+        sv.shards -= item.price;
+        sv.owned.push(id);
+        lo[tab === "skill" ? "skill" : "ult"] = id;
+        g.ui.banner("Forgiata", item.name);
+        save();
+      }));
+      m.querySelector("[data-a=back]").onclick = () => { sfx("ui"); back ? back() : this.closeMenu(); };
+    }, () => { sfx("ui"); back ? back() : this.closeMenu(); });
   }
   results(info) {
     this.openMenu("results", `

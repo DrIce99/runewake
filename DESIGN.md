@@ -88,15 +88,22 @@ terminale di casa.
 Obiettivo: niente più top-down piatto. Un mondo 3D vero proiettato in pixel art a tre quarti, dove pavimento,
 edifici, NPC e personaggi stanno tutti nello stesso spazio.
 
-1. **Quota del terreno.** Ogni tile ha un'elevazione a gradini (es. 8 px) oltre all'altezza degli oggetti.
+1. **Quota del terreno.** *(fatto: terrazze, scarpate e scale in città; restano rampe laterali e salti)* Ogni tile ha un'elevazione a gradini (es. 8 px) oltre all'altezza degli oggetti.
    Rampe e scale come tile dedicati. I dislivelli mostrano le facce laterali (scarpate, banchine, gradinate),
    indispensabili per la città.
 2. **Coordinata z per tutto.** Personaggi, proiettili, effetti e pickup hanno `z`; lo schermo è
    `y_schermo = y - z - quota`. Le ombre cadono sulla quota del terreno sotto di loro, i salti diventano possibili,
    le collisioni tengono conto del gradino massimo superabile.
-3. **Depth buffer per pixel.** Al posto dell'ordinamento per riga, ogni pixel scritto porta la sua profondità.
+3. **Depth buffer per pixel.** *(fatto: profondità = y al suolo + altezza; pavimenti, scarpate, muri, corpi ed effetti pixelfx si coprono pixel per pixel)* Al posto dell'ordinamento per riga, ogni pixel scritto porta la sua profondità.
    Il rig di pixelfx conosce già la `z` di ogni parte (`posedParts`), quindi braccia, armi e muri si
    intersecano correttamente anche in geometrie complesse.
 4. **Edifici e props in sprite stacking.** Volumi costruiti a strati sovrapposti: restano pixel art ma hanno
    un volume reale, e permettono in seguito la rotazione della camera.
-5. **NPC sullo stesso rig del giocatore**, con skin e pose proprie, al posto dei blocchi grigi.
+5. **NPC sullo stesso rig del giocatore** *(fatto: abitanti e Hexborn vestiti con `makeOutfit` in `body.js`)*, con skin e pose proprie, al posto dei blocchi grigi.
+
+## Progressione
+
+- Esperienza dai nemici (Mutaforma 10, Cecchino 12, Lanciere 16, Custode 120, scalati con ondata e piano).
+  Soglia del livello l: `60 + 40·(l-1)^1.35`. Ogni livello: +8 vita, +4% danno.
+- Le mosse della combo si sbloccano col livello. Abilità e supreme richiedono il livello e un prezzo in frammenti, pagato alla Forgia di casa.
+- I dati stanno tutti in `src/game/moves.js`: una voce nuova compare da sola nella Forgia.

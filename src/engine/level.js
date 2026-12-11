@@ -6,7 +6,9 @@ import { R, C } from "../palette.js";
 import { addLight, bayer } from "./renderer.js";
 
 export const T = 16;
-export const K = { VOID: 0, FLOOR: 1, WALL: 2, ALT: 3, BLOCK: 4, EDGE: 5, BARRIER: 6 };
+export const K = { VOID: 0, FLOOR: 1, WALL: 2, ALT: 3, BLOCK: 4, EDGE: 5, BARRIER: 6, STAIRS: 7 };
+/** One step of ground height, in pixels. A tile at elevation 2 stands 16 px above the street. */
+export const E = 8;
 const rnd = (...n) => hash(...n) / 4294967296;
 const shadeC = (c, f) => {
   const r = Math.min(255, (c & 255) * f), g = Math.min(255, ((c >>> 8) & 255) * f), b = Math.min(255, ((c >>> 16) & 255) * f);
@@ -23,6 +25,7 @@ export class Level {
     this.pw = this.w * T;
     this.ph = this.h * T;
     this.dyn = new Uint8Array(this.w * this.h); // dynamic blockers (barriers)
+    this.elev ??= new Uint8Array(this.w * this.h); // ground steps per tile; stairs rise one step to the north
     this.floor = new Uint32Array(this.pw * this.ph);
     this.lightBuf = new Uint32Array(this.pw * this.ph);
     this.strips = [];
@@ -37,22 +40,56 @@ export class Level {
   }
   solidAt(x, y) { return this.solid(Math.floor(x / T), Math.floor(y / T)); }
 
+  // ---------------------------------------------------------------- ground height
+  lvl(tx, ty) { return tx < 0 || ty < 0 || tx >= this.w || ty >= this.h ? 0 : this.elev[ty * this.w + tx]; }
+  stairs(tx, ty) { return this.kind(tx, ty) === K.STAIRS; }
+  /** Ground height in px under a world point (stairs climb from their south edge to their north edge). */
+  heightAt(x, y) {
+    const tx = Math.floor(x / T), ty = Math.floor(y / T), e = this.lvl(tx, ty);
+    if (!this.stairs(tx, ty)) return e * E;
+    const fy = y / T - ty;
+    return (e + 1 - fy) * E;
+  }
+  /** Height of a tile's edge on one side: "n", "s", "e", "w". */
+  edgeHeight(tx, ty, side) {
+    const e = this.lvl(tx, ty) * E;
+    if (!this.stairs(tx, ty)) return [e, e];
+    if (side === "n") return [e + E, e + E];
+    if (side === "s") return [e, e];
+    return [e, e + E];
+  }
+  /** Can you walk from one tile into its neighbour? Same height, or joined by stairs. */
+  canStep(ax, ay, bx, by) {
+    if (this.solid(bx, by)) return false;
+    const side = bx > ax ? ["e", "w"] : bx < ax ? ["w", "e"] : by > ay ? ["s", "n"] : ["n", "s"];
+    const [a0, a1] = this.edgeHeight(ax, ay, side[0]), [b0, b1] = this.edgeHeight(bx, by, side[1]);
+    return a0 <= b1 + 5 && b0 <= a1 + 5;
+  }
+
   /** Move a box (feet at x,y, half-size rx, ry) by dx, dy against the tiles. Returns {x, y, hitX, hitY}. */
   move(x, y, dx, dy, rx = 5, ry = 3) {
     let hitX = false, hitY = false;
     const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 4));
     for (let s = 0; s < steps; s++) {
+      const z = this.heightAt(x, y);
       const nx = x + dx / steps;
-      if (!this.boxHits(nx, y, rx, ry)) x = nx; else hitX = true;
+      if (!this.boxHits(nx, y, rx, ry, z)) x = nx; else hitX = true;
       const ny = y + dy / steps;
-      if (!this.boxHits(x, ny, rx, ry)) y = ny; else hitY = true;
+      if (!this.boxHits(x, ny, rx, ry, z)) y = ny; else hitY = true;
     }
     return { x, y, hitX, hitY };
   }
-  boxHits(x, y, rx, ry) {
+  /**
+   * Does a feet box hit a wall, or step onto ground you cannot reach from height z? Walls are tested on the whole
+   * box; ground height only under the feet, so walking along the side of a flight of stairs never snags on the
+   * street or the terrace beside it. (null z: walls only)
+   */
+  boxHits(x, y, rx, ry, z = null) {
     const x0 = Math.floor((x - rx) / T), x1 = Math.floor((x + rx) / T), y0 = Math.floor((y - ry) / T), y1 = Math.floor((y + ry) / T);
     for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) if (this.solid(tx, ty)) return true;
-    return false;
+    if (z === null) return false;
+    const tx = Math.floor(x / T), ty = Math.floor(y / T), e = this.lvl(tx, ty) * E, top = this.stairs(tx, ty) ? e + E : e;
+    return z < e - 5 || z > top + 5;
   }
   /** Is the straight line between two points free of walls? */
   sight(x0, y0, x1, y1) {
@@ -84,9 +121,21 @@ export class Level {
             if (0.75 - j * 0.16 > bayer(x, y)) floor[y * pw + x] = shadeC(floor[y * pw + x], 0.55);
           }
       }
+    // shade the foot of every cliff
+    for (let ty = 1; ty < this.h; ty++)
+      for (let tx = 0; tx < this.w; tx++) {
+        const drop = this.lvl(tx, ty - 1) - this.lvl(tx, ty);
+        if (drop <= 0 || this.stairs(tx, ty - 1) || this.solid(tx, ty)) continue;
+        for (let j = 0; j < 4 + drop * 2; j++)
+          for (let i = 0; i < T; i++) {
+            const x = tx * T + i, y = ty * T + j;
+            if (0.8 - j * 0.12 > bayer(x, y)) floor[y * pw + x] = shadeC(floor[y * pw + x], 0.6);
+          }
+      }
     if (th.decor) th.decor(this);
     if (this.decor) this.decor(this);
     for (const l of this.lights ?? []) this.bakeLight(l);
+    this.bakeTerrain(th);
     this.bakeStrips(th);
   }
   underWall(th, x, y, tx, ty) {
@@ -107,43 +156,104 @@ export class Level {
         lightBuf[py * pw + px] = addLight(lightBuf[py * pw + px], c, k * q);
       }
   }
+  /**
+   * Raised ground: every row of tiles above street level (and every flight of stairs) becomes a strip whose
+   * surface is lifted by its height, with a cliff face where the ground drops to the south. Sorted at the
+   * row's top edge, so what stands on it is drawn after it and what stands behind it is hidden by its rim.
+   */
+  bakeTerrain(th) {
+    const { floor, lightBuf, pw } = this;
+    for (let ty = 0; ty < this.h; ty++) {
+      let tx = 0;
+      while (tx < this.w) {
+        const raised = (x) => this.kind(x, ty) !== K.VOID && (this.lvl(x, ty) > 0 || this.stairs(x, ty));
+        if (!raised(tx)) { tx++; continue; }
+        let end = tx, top = 0;
+        while (end < this.w && raised(end)) { top = Math.max(top, (this.lvl(end, ty) + (this.stairs(end, ty) ? 1 : 0)) * E); end++; }
+        const sw = (end - tx) * T, sh = T + top, data = new Uint32Array(sw * sh), light = new Uint32Array(sw * sh), depth = new Int16Array(sw * sh);
+        const sx = tx * T, sy = ty * T - top;
+        const set = (wx, wy, c, l, d) => {
+          const lx = wx - sx, ly = wy - sy;
+          if (lx < 0 || ly < 0 || lx >= sw || ly >= sh || !c) return;
+          data[ly * sw + lx] = c;
+          depth[ly * sw + lx] = d;
+          if (l) light[ly * sw + lx] = l;
+        };
+        for (let cx = tx; cx < end; cx++) {
+          const e = this.lvl(cx, ty) * E, st = this.stairs(cx, ty);
+          if (st) {
+            // a flight of steps: T + E screen rows squeezed from the tile, treads lit, risers dark
+            const rows = T + E;
+            for (let s = 0; s < rows; s++)
+              for (let i = 0; i < T; i++) {
+                const wx = cx * T + i, j = Math.floor((s * T) / rows), src = (ty * T + j) * pw + wx;
+                const band = s % 4, sideL = i === 0 && !this.stairs(cx - 1, ty), sideR = i === T - 1 && !this.stairs(cx + 1, ty);
+                let c = band === 0 ? S[8] : band === 3 ? S[2] : shadeC(floor[src], 1.08);
+                if (sideL || sideR) c = S[1];
+                set(wx, ty * T - e - E + s, c, lightBuf[src], ty * T + j + (e + E - (j * E) / T));
+              }
+          } else
+            for (let j = 0; j < T; j++)
+              for (let i = 0; i < T; i++) {
+                const wx = cx * T + i, src = (ty * T + j) * pw + wx;
+                set(wx, ty * T + j - e, floor[src], lightBuf[src], ty * T + j + e);
+              }
+          // the cliff where the ground drops away to the south
+          const [southTop] = this.edgeHeight(cx, ty + 1, "n");
+          const fh = e - (this.kind(cx, ty + 1) === K.VOID ? 0 : southTop);
+          for (let k = 0; k < fh; k++)
+            for (let i = 0; i < T; i++) {
+              const wx = cx * T + i, wy = (ty + 1) * T - e + k;
+              const [c, l] = (th.cliff ?? defaultCliff)(i, k, fh, wx, wy);
+              set(wx, wy, c, l, 2 * (ty + 1) * T - wy);
+            }
+          // the light that fell on this ground now travels with it
+          for (let j = 0; j < T; j++) for (let i = 0; i < T; i++) lightBuf[(ty * T + j) * pw + cx * T + i] = 0;
+        }
+        this.strips.push({ x: sx, y: sy, w: sw, h: sh, data, light, depth, sortY: ty * T + 0.01, row: ty, terrain: true });
+        tx = end;
+      }
+    }
+  }
   bakeStrips(th) {
     for (let ty = 0; ty < this.h; ty++) {
       let tx = 0;
       while (tx < this.w) {
         if (this.height(tx, ty) === 0) { tx++; continue; }
         let end = tx, maxH = 0;
-        while (end < this.w && this.height(end, ty) > 0) { maxH = Math.max(maxH, this.height(end, ty)); end++; }
-        const sw = (end - tx) * T, sh = T + maxH, data = new Uint32Array(sw * sh), light = new Uint32Array(sw * sh);
+        while (end < this.w && this.height(end, ty) > 0) { maxH = Math.max(maxH, this.height(end, ty) + this.lvl(end, ty) * E); end++; }
+        const sw = (end - tx) * T, sh = T + maxH, data = new Uint32Array(sw * sh), light = new Uint32Array(sw * sh), depth = new Int16Array(sw * sh);
         const sx = tx * T, sy = ty * T - maxH;
         let lit = false;
-        const set = (wx, wy, c, l) => {
+        const set = (wx, wy, c, l, d) => {
           const lx = wx - sx, ly = wy - sy;
           if (lx < 0 || ly < 0 || lx >= sw || ly >= sh) return;
           data[ly * sw + lx] = c;
+          depth[ly * sw + lx] = d;
           if (l) { light[ly * sw + lx] = l; lit = true; }
         };
         for (let cx = tx; cx < end; cx++) {
-          const h = this.height(cx, ty), hb = this.height(cx, ty + 1), k = this.kind(cx, ty);
-          const ctx = { level: this, tx: cx, ty, h, k, up: this.height(cx, ty - 1) >= h, down: hb >= h, left: this.height(cx - 1, ty) >= h, right: this.height(cx + 1, ty) >= h };
-          // top face
+          const h = this.height(cx, ty), e = this.lvl(cx, ty) * E, k = this.kind(cx, ty);
+          const total = h + e, tot = (x, y) => this.height(x, y) + this.lvl(x, y) * E;
+          const ctx = { level: this, tx: cx, ty, h, k, up: tot(cx, ty - 1) >= total, down: tot(cx, ty + 1) >= total, left: tot(cx - 1, ty) >= total, right: tot(cx + 1, ty) >= total };
+          // top face, lifted by the ground it stands on
           for (let j = 0; j < T; j++)
             for (let i = 0; i < T; i++) {
-              const wx = cx * T + i, wy = ty * T - h + j;
+              const wx = cx * T + i, wy = ty * T - total + j;
               const [c, l] = th.top(ctx, i, j, wx, wy);
-              set(wx, wy, c, l);
+              set(wx, wy, c, l, ty * T + j + total);
             }
-          // front face
-          const fh = h - hb;
+          // front face down to its own base; the cliff under it belongs to the terrain
+          const fh = total - Math.max(tot(cx, ty + 1), e);
           if (fh > 0)
             for (let j = 0; j < fh; j++)
               for (let i = 0; i < T; i++) {
-                const wx = cx * T + i, wy = (ty + 1) * T - h + j;
+                const wx = cx * T + i, wy = (ty + 1) * T - total + j;
                 const [c, l] = th.front(ctx, i, j, fh, wx, wy);
-                set(wx, wy, c, l);
+                set(wx, wy, c, l, 2 * (ty + 1) * T - wy);
               }
         }
-        this.strips.push({ x: sx, y: sy, w: sw, h: sh, data, light: lit ? light : null, sortY: (ty + 1) * T, row: ty });
+        this.strips.push({ x: sx, y: sy, w: sw, h: sh, data, light: lit ? light : null, depth, sortY: (ty + 1) * T, row: ty });
         tx = end;
       }
     }
@@ -152,6 +262,12 @@ export class Level {
 
 // ---------------------------------------------------------------- themes
 const S = R.stone;
+function defaultCliff(i, k, fh, wx) {
+  if (k === 0) return [S[8], 0];
+  if (k === fh - 1) return [S[1], 0];
+  const brick = k % 5 === 4 || (wx + (Math.floor(k / 5) % 2) * 6) % 12 === 0;
+  return [brick ? S[2] : k < 3 ? S[5] : S[4], 0];
+}
 function cobble(x, y, seed) {
   // jittered cells: rounded stones with mortar between them
   const cs = 7, gx = Math.floor(x / cs), gy = Math.floor(y / cs);
@@ -233,6 +349,15 @@ export const THEMES = {
             if (!onEdge) level.lightBuf[i] = addLight(level.lightBuf[i], R.aether[3], 0.55);
           }
       }
+    },
+    cliff(i, k, fh, wx, wy) {
+      // retaining walls of dressed stone, with the Lattice glowing through a seam every few metres
+      if (k === 0) return [S[9], 0];
+      if (k === 1) return [S[6], 0];
+      if (k >= fh - 1) return [S[1], 0];
+      if (k === Math.floor(fh / 2) && wx % 48 < 20) return [R.aether[4], R.aether[3]];
+      const brick = k % 5 === 1 || (wx + (Math.floor((k - 1) / 5) % 2) * 8) % 16 === 0;
+      return [brick ? S[3] : S[5], 0];
     },
     top(c, i, j, wx, wy) {
       const edgeL = !c.left && i === 0, edgeR = !c.right && i === T - 1, edgeU = !c.up && j === 0, edgeD = !c.down && j === T - 1;

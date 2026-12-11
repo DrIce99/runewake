@@ -158,3 +158,41 @@ kbd { font-family: "Handjet"; font-weight: 700; display: inline-grid; place-item
 #menu .slot.listening { border-color: var(--sigillo); color: var(--sigillo); animation: fluxReady .8s steps(2) infinite; }
 #menu nav.row { flex-direction: row; gap: calc(var(--u) * 14); }
 #menu.menu-settings .rule, #menu.menu-title-settings .rule { font-size: calc(var(--u) * 6.5); margin-top: calc(var(--u) * 2); }
+
+/* ---------------- level and experience */
+.who .name small { font-family: "Handjet"; font-weight: 600; font-size: calc(var(--u) * 6.5); color: var(--cenere); margin-left: calc(var(--u) * 2); }
+.who .name small::before { content: "liv. "; }
+#xp { margin-top: calc(var(--u) * 1.5); height: var(--u); background: var(--pietra); }
+#xp i { display: block; height: 100%; width: 0; background: var(--osso); transition: width .3s; }
+
+/* ---------------- the Forge */
+#menu.menu-forge { padding: calc(var(--u) * 12) calc(var(--u) * 26); }
+#menu .tabs { display: flex; gap: calc(var(--u) * 3); margin: 0 0 calc(var(--u) * 6); }
+#menu .tab { font-size: calc(var(--u) * 9) !important; padding: calc(var(--u) * 1) calc(var(--u) * 5) !important; border-bottom: var(--u) solid transparent; color: var(--cenere); }
+#menu .tab::before { display: none; }
+#menu .tab[aria-selected="true"] { color: var(--etere); border-bottom-color: var(--etere); }
+#menu .slots { display: grid; grid-template-columns: repeat(4, 1fr); gap: calc(var(--u) * 4); margin-bottom: calc(var(--u) * 5); }
+#menu .slot-pick { display: grid; grid-template-columns: max-content 1fr; align-items: center; gap: calc(var(--u) * 3); text-align: left; font-size: calc(var(--u) * 8) !important; padding: calc(var(--u) * 2) calc(var(--u) * 3) !important; border: var(--u) solid var(--pietra); }
+#menu .slot-pick::before { display: none; }
+#menu .slot-pick b { font-family: "Jacquard 24"; font-weight: 400; font-size: calc(var(--u) * 13); color: var(--cenere); line-height: .8; }
+#menu .slot-pick[aria-pressed="true"] { border-color: var(--etere); }
+#menu .slot-pick[aria-pressed="true"] b { color: var(--etere); }
+#menu .slot-pick.empty span { color: var(--cenere); }
+#menu .catalog { display: grid; grid-template-columns: 1fr 1fr; gap: calc(var(--u) * 2) calc(var(--u) * 10); }
+#menu .entry { display: grid; grid-template-columns: 1fr max-content; gap: 0 calc(var(--u) * 4); align-items: start; padding: calc(var(--u) * 2) 0; border-top: var(--u) solid var(--pietra-2); }
+#menu .entry h5 { margin: 0; font-family: "Jacquard 24"; font-weight: 400; font-size: calc(var(--u) * 11); color: var(--osso); }
+#menu .entry p { grid-column: 1 / -1; margin: calc(var(--u) * 1) 0 0; font-size: calc(var(--u) * 6.5); color: var(--cenere); max-width: 52ch; }
+#menu .entry .meta { font-size: calc(var(--u) * 6.5); color: var(--etere); }
+#menu .entry.locked h5 { color: #635e83; }
+#menu .entry.on h5 { color: var(--etere); }
+#menu .act { font-size: calc(var(--u) * 7) !important; padding: calc(var(--u) * 1) calc(var(--u) * 4) !important; border: var(--u) solid var(--pietra); white-space: nowrap; }
+#menu .act::before { display: none; }
+#menu .act:disabled { color: #635e83; cursor: default; border-color: transparent; }
+#menu .act.buy { border-color: var(--sigillo); color: var(--sigillo); }
+#menu .act.equip:hover, #menu .act.buy:hover { background: rgba(63, 240, 216, .08); }
+#menu.menu-forge, #menu.menu-settings, #menu.menu-pause, #menu.menu-archive, #menu.menu-results { background: rgba(20, 15, 34, .94); }
+#ui:has(#menu.on:not(.menu-title)) :is(#banner, #place, #callout, #combo, #prompt, #status, #bossbar) { visibility: hidden; }
+#menu .entry h5 .meta { font-family: "Handjet"; font-weight: 600; font-size: calc(var(--u) * 6.5); margin-left: calc(var(--u) * 2); }
+#menu.menu-forge nav.row { position: absolute; top: calc(var(--u) * 12); right: calc(var(--u) * 26); margin: 0; }
+#menu.menu-forge .entry p { font-size: calc(var(--u) * 6); }
+#menu.menu-forge .entry { padding: calc(var(--u) * 1.5) 0; }

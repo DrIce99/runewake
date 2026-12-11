@@ -4,6 +4,8 @@ import { createFx } from "../../vendor/pixelfx/core/index.js";
 import * as portalFx from "../../vendor/pixelfx/fx/arcane/portal.js";
 import { C, R, RAMPS } from "../palette.js";
 import { bayer } from "../engine/renderer.js";
+import { drawBody, TOWNSFOLK } from "./body.js";
+import { poseAt } from "../../vendor/pixelfx/core/index.js";
 
 const S = R.stone;
 
@@ -50,6 +52,34 @@ export function lamp(x, y, color = R.aether[5]) {
       p.glow(x + 0.5, y - 36, 22, color, 0.32 * fl);
       p.glow(x + 0.5, y - 36, 6, C.osso, 0.4 * fl);
       rd.shadow(x, y + 1, 4, 1, 0.3);
+    },
+  };
+}
+
+/** A townsperson on the same rig as Wren: breathes, turns to look at you when you come close. */
+export function townsperson(x, y, id, name, extra = {}) {
+  const outfit = TOWNSFOLK[id];
+  const base = { fx: -2, fy: -16, bx: 4, by: -16, ffx: -2, fbx: 3, ...extra.pose };
+  const track = [[0, base], [0.9, { ...base, crouch: 1, fy: -15, by: -15 }], [1.8, base]];
+  let face = Math.PI / 2;
+  return {
+    x, y, solid: true, r: 6, name,
+    update(dt, w) {
+      const p = w.player;
+      const want = p && Math.hypot(p.x - x, p.y - y) < 70 ? Math.atan2(p.y - y, p.x - x) : Math.PI / 2;
+      let d = want - face; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
+      face += Math.max(-dt * 4, Math.min(dt * 4, d));
+    },
+    draw(rd, w) {
+      rd.shadow(x, y, 8, 2);
+      const q = { ...poseAt(track, (w.time + x * 0.01) % 1.8), yaw: face };
+      drawBody(rd, q, x, y, outfit);
+      const near = w.player && Math.hypot(w.player.x - x, w.player.y - y) < 44;
+      if (near) {
+        rd.top();
+        const p = rd.p; p.reset(); p.place(0, 0);
+        p.text(name.toUpperCase(), x, y - 48, C.osso, { font: "mini", align: "center", outline: C.notte });
+      }
     },
   };
 }

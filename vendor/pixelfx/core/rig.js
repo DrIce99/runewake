@@ -402,7 +402,7 @@ function finish(S, restFrames) {
   // the outline, and everything into a small list of pixels
   const list = touched.slice(), ring = new Map();
   for (const i of list) for (const d of [-1, 1, -BW, BW]) { const j = i + d; if (Part[j] === 0 && !ring.has(j)) ring.set(j, i); }
-  const n = list.length + ring.size, out = { n, xs: new Int16Array(n), ys: new Int16Array(n), color: new Uint32Array(n), src: new Int16Array(n), ink: new Uint8Array(n), x0: 0, y0: 0, x1: 0, y1: 0 };
+  const n = list.length + ring.size, out = { n, xs: new Int16Array(n), ys: new Int16Array(n), color: new Uint32Array(n), src: new Int16Array(n), ink: new Uint8Array(n), part: new Uint8Array(n), tone: new Uint8Array(n), zs: new Float32Array(n), x0: 0, y0: 0, x1: 0, y1: 0 };
   const srcFor = (i) => {
     const f = Fr[i];
     if (f < 0 || !restFrames) return -1;
@@ -411,14 +411,18 @@ function finish(S, restFrames) {
     return c < 0 || r < 0 || c >= W0 || r >= H0 ? -1 : r * W0 + c;
   };
   let k = 0, x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-  const push = (i, c, s, isInk) => {
+  // Runewake patch: each pixel also says which body part it belongs to and its light tone (0 lit .. 3 dark),
+  // so a game can dress the figure part by part (hair, face, coat, boots) instead of recolouring a mannequin.
+  const push = (i, c, s, isInk, pi = i) => {
     const x = (i % BW) - OX, y = ((i / BW) | 0) - OY;
     out.xs[k] = x; out.ys[k] = y; out.color[k] = c; out.src[k] = s; out.ink[k] = isInk ? 1 : 0;
+    out.zs[k] = Zb[pi];
+    out.part[k] = Part[pi]; out.tone[k] = Mat[pi] === 2 ? 9 : c === SEAM ? 8 : c === MARK ? 7 : (tones.get(pi) ?? 0);
     if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
     k++;
   };
   for (const i of list) push(i, Col[i], srcFor(i), Col[i] === INK);
-  for (const [j, i] of ring) push(j, INK, srcFor(i), true);
+  for (const [j, i] of ring) push(j, INK, srcFor(i), true, i);
   let zs = 0;
   for (const i of list) zs += Zb[i];
   Object.assign(out, { x0, y0, x1, y1, z: list.length ? zs / list.length : 0 });

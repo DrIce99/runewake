@@ -14,6 +14,10 @@ export class Renderer {
     this.ctx = canvas.getContext("2d", { alpha: false });
     this.img = this.ctx.createImageData(W, H);
     this.frame = createFrame(W, H);
+    // depth buffer: per pixel, how near the camera the surface is. In this 3/4 view nearness is
+    // ground y + height above the ground, so a wall's top, a head and a terrace all compare on one scale.
+    this.frame.depth = new Float32Array(W * H);
+    this.frame.depthBase = 1e6; // float32 keeps integers exact up to 16M: no rounding between outline and glyph
     this.p = null;
     this.impact = null; // { t, x, y, angles }
     this.aberr = 0;
@@ -25,10 +29,19 @@ export class Renderer {
     f.ox = Math.round(camX);
     f.oy = Math.round(camY);
     clearFrame(f);
+    f.depth.fill(-1e9);
+    f.depthBase = 1e6;
+    f.depthFlat = false;
     this.p = painterFor(f);
     this.p.place(0, 0);
     return this.p;
   }
+  /** Depth for what is drawn next, anchored on the ground at y, standing z above it: depth = 2y + z - paintY. */
+  anchor(y, z = 0) { this.frame.depthBase = 2 * y + z; this.frame.depthFlat = false; }
+  /** Lying flat on the ground (decals, telegraphs): depth is just where the pixel is, plus the ground height. */
+  flat(z = 0) { this.frame.depthFlat = true; this.frame.depthZ = z; }
+  /** Always on top (HUD-like overlays in the world). */
+  top() { this.frame.depthBase = 1e6; this.frame.depthFlat = false; }
   get ox() { return this.frame.ox; }
   get oy() { return this.frame.oy; }
 
@@ -46,7 +59,10 @@ export class Renderer {
           const l = buf[src + wx];
           if (l) dst[sy * W + wx - ox] = l;
         }
-      } else dst.set(buf.subarray(src + x0, src + x1), sy * W + x0 - ox);
+      } else {
+        dst.set(buf.subarray(src + x0, src + x1), sy * W + x0 - ox);
+        f.depth.fill(wy, sy * W + x0 - ox, sy * W + x1 - ox);
+      }
     }
   }
   /** A transparent world sprite {x, y, w, h, data}: 0 is empty. */
@@ -54,12 +70,14 @@ export class Renderer {
     const f = this.frame, ox = f.ox, oy = f.oy, dst = f.color;
     const sx0 = Math.max(0, ox - s.x), sx1 = Math.min(s.w, ox + W - s.x);
     const sy0 = Math.max(0, oy - s.y), sy1 = Math.min(s.h, oy + H - s.y);
+    const D = f.depth, SD = s.depth;
     for (let y = sy0; y < sy1; y++) {
       const row = y * s.w, dy = (s.y + y - oy) * W - ox + s.x;
       for (let x = sx0; x < sx1; x++) {
         const c = s.data[row + x];
         if (!c) continue;
         if (a < 1 && a <= bayer(s.x + x, s.y + y)) continue;
+        if (SD) { const d = SD[row + x]; if (d < D[dy + x]) continue; D[dy + x] = d; }
         dst[dy + x] = c;
       }
     }
@@ -74,13 +92,21 @@ export class Renderer {
       }
     }
   }
-  /** One opaque world pixel. */
-  put(x, y, c, a = 1) {
+  /** One opaque world pixel, depth-tested against what is there (bias nudges it nearer or further). */
+  put(x, y, c, a = 1, bias = 0) {
     x = Math.floor(x); y = Math.floor(y);
-    const sx = x - this.frame.ox, sy = y - this.frame.oy;
+    const f = this.frame, sx = x - f.ox, sy = y - f.oy;
     if (sx < 0 || sy < 0 || sx >= W || sy >= H || !c) return;
     if (a < 1 && a <= bayer(x, y)) return;
-    this.frame.color[sy * W + sx] = c;
+    const i = sy * W + sx, d = (f.depthFlat ? y + f.depthZ : f.depthBase - y) + bias;
+    if (d < f.depth[i]) return;
+    f.depth[i] = d;
+    f.color[i] = c;
+  }
+  /** The depth already stored under a world pixel. */
+  depthAt(x, y) {
+    const f = this.frame, sx = Math.floor(x) - f.ox, sy = Math.floor(y) - f.oy;
+    return sx < 0 || sy < 0 || sx >= W || sy >= H ? -1e9 : f.depth[sy * W + sx];
   }
   light(x, y, c, k = 1) {
     x = Math.floor(x); y = Math.floor(y);
