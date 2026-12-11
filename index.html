@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Runewake</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="stage">
+    <canvas id="screen" width="480" height="270"></canvas>
+    <div id="ui">
+      <div id="place"><div class="t"></div><div class="s"></div></div>
+      <div id="status"><div class="m"></div><div class="s"></div></div>
+
+      <div id="vitals" class="hud">
+        <div class="who"><span class="name">Wren</span><span id="hp-num">100</span></div>
+        <div id="hp">
+          <i class="cell"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i>
+          <i class="cell"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i>
+        </div>
+        <div id="aether" title="Etere"><i></i></div>
+        <div id="charges" title="Scatti"><b></b><b></b></div>
+      </div>
+      <div id="abilities" class="hud">
+        <div id="skill"><kbd>E</kbd><span>Lancia</span></div>
+        <div id="flux"><div class="gem"><i></i></div><kbd>Q</kbd></div>
+      </div>
+
+      <div id="combo"><span class="n">0</span><span class="l">colpi</span></div>
+      <div id="callout"></div>
+      <div id="banner"><h2></h2><p></p></div>
+      <div id="bossbar"><div class="name"></div><div class="bar"><i class="hp"></i></div><div class="bar thin"><i class="daze"></i></div></div>
+      <div id="prompt"><kbd>F</kbd><span></span></div>
+
+      <div id="dialog" class="ui-panel"><div class="speaker"></div><div class="text"></div><div class="next">Spazio per continuare</div></div>
+      <div id="menu" class="ui-panel"></div>
+    </div>
+  </div>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

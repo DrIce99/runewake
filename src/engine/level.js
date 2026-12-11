@@ -1,0 +1,328 @@
+// A tile level in 2.5D: every tile has a kind and a height. Floors are baked once into a world-size buffer;
+// raised tiles are baked into strips (one per run of raised tiles on a row) that are depth-sorted with actors,
+// so walls and buildings stand up out of the floor and hide what is behind them.
+import { hash } from "../../vendor/pixelfx/core/index.js";
+import { R, C } from "../palette.js";
+import { addLight, bayer } from "./renderer.js";
+
+export const T = 16;
+export const K = { VOID: 0, FLOOR: 1, WALL: 2, ALT: 3, BLOCK: 4, EDGE: 5, BARRIER: 6 };
+const rnd = (...n) => hash(...n) / 4294967296;
+const shadeC = (c, f) => {
+  const r = Math.min(255, (c & 255) * f), g = Math.min(255, ((c >>> 8) & 255) * f), b = Math.min(255, ((c >>> 16) & 255) * f);
+  return ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
+};
+const pick = (ramp, t) => ramp[Math.max(0, Math.min(ramp.length - 1, Math.floor(t * ramp.length)))];
+
+export class Level {
+  /**
+   * o: { w, h, theme, kinds: Uint8Array, heights: Uint8Array, lights: [{x,y,r,c,k}], decor(level) }
+   */
+  constructor(o) {
+    Object.assign(this, o);
+    this.pw = this.w * T;
+    this.ph = this.h * T;
+    this.dyn = new Uint8Array(this.w * this.h); // dynamic blockers (barriers)
+    this.floor = new Uint32Array(this.pw * this.ph);
+    this.lightBuf = new Uint32Array(this.pw * this.ph);
+    this.strips = [];
+    this.bake();
+  }
+  idx(tx, ty) { return ty * this.w + tx; }
+  kind(tx, ty) { return tx < 0 || ty < 0 || tx >= this.w || ty >= this.h ? K.VOID : this.kinds[ty * this.w + tx]; }
+  height(tx, ty) { return tx < 0 || ty < 0 || tx >= this.w || ty >= this.h ? 0 : this.heights[ty * this.w + tx]; }
+  solid(tx, ty) {
+    const k = this.kind(tx, ty);
+    return k === K.VOID || k === K.WALL || k === K.BLOCK || this.dyn[ty * this.w + tx] === 1;
+  }
+  solidAt(x, y) { return this.solid(Math.floor(x / T), Math.floor(y / T)); }
+
+  /** Move a box (feet at x,y, half-size rx, ry) by dx, dy against the tiles. Returns {x, y, hitX, hitY}. */
+  move(x, y, dx, dy, rx = 5, ry = 3) {
+    let hitX = false, hitY = false;
+    const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 4));
+    for (let s = 0; s < steps; s++) {
+      const nx = x + dx / steps;
+      if (!this.boxHits(nx, y, rx, ry)) x = nx; else hitX = true;
+      const ny = y + dy / steps;
+      if (!this.boxHits(x, ny, rx, ry)) y = ny; else hitY = true;
+    }
+    return { x, y, hitX, hitY };
+  }
+  boxHits(x, y, rx, ry) {
+    const x0 = Math.floor((x - rx) / T), x1 = Math.floor((x + rx) / T), y0 = Math.floor((y - ry) / T), y1 = Math.floor((y + ry) / T);
+    for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) if (this.solid(tx, ty)) return true;
+    return false;
+  }
+  /** Is the straight line between two points free of walls? */
+  sight(x0, y0, x1, y1) {
+    const d = Math.hypot(x1 - x0, y1 - y0), n = Math.ceil(d / 6);
+    for (let i = 1; i < n; i++) if (this.solidAt(x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n)) return false;
+    return true;
+  }
+
+  // ---------------------------------------------------------------- baking
+  bake() {
+    const th = THEMES[this.theme];
+    const { floor, pw, ph } = this;
+    for (let y = 0; y < ph; y++)
+      for (let x = 0; x < pw; x++) {
+        const tx = (x / T) | 0, ty = (y / T) | 0, k = this.kinds[ty * this.w + tx];
+        if (k === K.VOID || k === K.WALL || k === K.BLOCK) { floor[y * pw + x] = this.underWall(th, x, y, tx, ty); continue; }
+        floor[y * pw + x] = th.floor(k, x, y, tx, ty, this);
+      }
+    // contact shadows at the foot of raised tiles
+    for (let ty = 0; ty < this.h; ty++)
+      for (let tx = 0; tx < this.w; tx++) {
+        if (this.height(tx, ty) === 0 || this.height(tx, ty + 1) > 0) continue;
+        const k2 = this.kind(tx, ty + 1);
+        if (k2 === K.VOID) continue;
+        for (let j = 0; j < 5; j++)
+          for (let i = 0; i < T; i++) {
+            const x = tx * T + i, y = (ty + 1) * T + j;
+            if (y >= ph) continue;
+            if (0.75 - j * 0.16 > bayer(x, y)) floor[y * pw + x] = shadeC(floor[y * pw + x], 0.55);
+          }
+      }
+    if (th.decor) th.decor(this);
+    if (this.decor) this.decor(this);
+    for (const l of this.lights ?? []) this.bakeLight(l);
+    this.bakeStrips(th);
+  }
+  underWall(th, x, y, tx, ty) {
+    // what shows on the floor plane under/behind a raised tile (mostly hidden by its top face)
+    return th.void ?? C.notte;
+  }
+  bakeLight({ x, y, r, c, k = 0.6 }) {
+    const { lightBuf, pw, ph } = this;
+    for (let j = -r; j <= r; j++)
+      for (let i = -r; i <= r; i++) {
+        const px = Math.floor(x + i), py = Math.floor(y + j);
+        if (px < 0 || py < 0 || px >= pw || py >= ph) continue;
+        const d = Math.hypot(i, j * 1.35) / r;
+        if (d >= 1) continue;
+        // stepped falloff with dither between the steps: pixel-art light pools
+        const f = (1 - d) * (1 - d), q = Math.floor(f * 4 + bayer(px, py)) / 4;
+        if (q <= 0) continue;
+        lightBuf[py * pw + px] = addLight(lightBuf[py * pw + px], c, k * q);
+      }
+  }
+  bakeStrips(th) {
+    for (let ty = 0; ty < this.h; ty++) {
+      let tx = 0;
+      while (tx < this.w) {
+        if (this.height(tx, ty) === 0) { tx++; continue; }
+        let end = tx, maxH = 0;
+        while (end < this.w && this.height(end, ty) > 0) { maxH = Math.max(maxH, this.height(end, ty)); end++; }
+        const sw = (end - tx) * T, sh = T + maxH, data = new Uint32Array(sw * sh), light = new Uint32Array(sw * sh);
+        const sx = tx * T, sy = ty * T - maxH;
+        let lit = false;
+        const set = (wx, wy, c, l) => {
+          const lx = wx - sx, ly = wy - sy;
+          if (lx < 0 || ly < 0 || lx >= sw || ly >= sh) return;
+          data[ly * sw + lx] = c;
+          if (l) { light[ly * sw + lx] = l; lit = true; }
+        };
+        for (let cx = tx; cx < end; cx++) {
+          const h = this.height(cx, ty), hb = this.height(cx, ty + 1), k = this.kind(cx, ty);
+          const ctx = { level: this, tx: cx, ty, h, k, up: this.height(cx, ty - 1) >= h, down: hb >= h, left: this.height(cx - 1, ty) >= h, right: this.height(cx + 1, ty) >= h };
+          // top face
+          for (let j = 0; j < T; j++)
+            for (let i = 0; i < T; i++) {
+              const wx = cx * T + i, wy = ty * T - h + j;
+              const [c, l] = th.top(ctx, i, j, wx, wy);
+              set(wx, wy, c, l);
+            }
+          // front face
+          const fh = h - hb;
+          if (fh > 0)
+            for (let j = 0; j < fh; j++)
+              for (let i = 0; i < T; i++) {
+                const wx = cx * T + i, wy = (ty + 1) * T - h + j;
+                const [c, l] = th.front(ctx, i, j, fh, wx, wy);
+                set(wx, wy, c, l);
+              }
+        }
+        this.strips.push({ x: sx, y: sy, w: sw, h: sh, data, light: lit ? light : null, sortY: (ty + 1) * T, row: ty });
+        tx = end;
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------- themes
+const S = R.stone;
+function cobble(x, y, seed) {
+  // jittered cells: rounded stones with mortar between them
+  const cs = 7, gx = Math.floor(x / cs), gy = Math.floor(y / cs);
+  let best = 1e9, second = 1e9, id = 0;
+  for (let j = -1; j <= 1; j++)
+    for (let i = -1; i <= 1; i++) {
+      const cx = (gx + i) * cs + rnd(gx + i, gy + j, seed) * cs, cy = (gy + j) * cs + rnd(gx + i, gy + j, seed + 1) * cs;
+      const d = (x - cx) ** 2 + (y - cy) ** 2;
+      if (d < best) { second = best; best = d; id = hash(gx + i, gy + j, seed); }
+      else if (d < second) second = d;
+    }
+  return { edge: Math.sqrt(second) - Math.sqrt(best), id };
+}
+
+export const THEMES = {
+  home: {
+    void: S[0],
+    floor(k, x, y, tx, ty) {
+      if (k === K.ALT) {
+        // rug: woven aether diamonds on dusk stone, gold border
+        const lx = x % 64, ly = y % 48;
+        const bx = Math.min(x - 0, 1e9);
+        const d = Math.abs(((x % 16) - 8)) + Math.abs(((y % 16) - 8));
+        if (d === 6) return R.aether[2];
+        if (d < 3) return R.aether[1];
+        return (x + y) % 4 === 0 ? S[3] : S[4];
+      }
+      if (k === K.EDGE) return (x + y) % 2 ? R.seal[1] : R.seal[0];
+      // planks: rows 6 px, staggered seams, one tone per board and a sparse grain
+      const row = Math.floor(y / 6), off = (hash(row, 3) % 40) | 0, seg = Math.floor((x + off) / 40);
+      if (y % 6 === 5 || (x + off) % 40 === 0) return R.wood[1];
+      const tone = [R.wood[2], R.wood[3], R.wood[3], R.wood[4]][hash(seg, row, 9) % 4];
+      if (rnd(x >> 2, y, 13) > 0.94) return R.wood[2];
+      if (y % 6 === 0) return tone === R.wood[2] ? R.wood[3] : R.wood[4];
+      return tone;
+    },
+    top(c, i, j) {
+      const edge = (!c.up && j === 0) || (!c.left && i === 0) || (!c.right && i === T - 1);
+      if (edge) return [S[6], 0];
+      if (!c.down && j === T - 1) return [R.aether[3], R.aether[3]];
+      return [(i + j * 3) % 7 === 0 ? S[2] : S[3], 0];
+    },
+    front(c, i, j, fh, wx) {
+      if (j === 0) return [S[6], 0];
+      if (j === fh - 1) return [S[1], 0];
+      // panelled wall with a runic conduit at waist height
+      if (j === fh - 9) return [R.aether[4], R.aether[3]];
+      if ((wx % 24) === 0) return [S[3], 0];
+      return [j < 4 ? S[5] : S[4], 0];
+    },
+  },
+  city: {
+    void: S[0],
+    floor(k, x, y, tx, ty) {
+      if (k === K.EDGE) {
+        // pavement slabs
+        if (x % 16 === 0 || y % 12 === 0) return S[3];
+        return rnd(x >> 4, Math.floor(y / 12), 5) > 0.5 ? S[5] : S[6];
+      }
+      if (k === K.ALT) {
+        // plaza: concentric slabs
+        if (x % 8 === 0 || y % 8 === 0) return S[4];
+        return (bayer(x, y) > 0.6 ? S[6] : S[5]);
+      }
+      const { edge, id } = cobble(x, y, 11);
+      if (edge < 1.1) return S[2];
+      const v = (id % 100) / 100;
+      return v > 0.7 ? S[5] : v > 0.25 ? S[4] : S[3];
+    },
+    decor(level) {
+      // aether conduits along the middle of the streets: the Lattice under Velgrim
+      for (const cd of level.conduits ?? []) {
+        const { x0, y0, x1, y1 } = cd;
+        for (let x = x0; x <= x1; x++)
+          for (let y = y0; y <= y1; y++) {
+            if (x < 0 || y < 0 || x >= level.pw || y >= level.ph) continue;
+            const i = y * level.pw + x, onEdge = x === x0 || x === x1 || y === y0 || y === y1;
+            level.floor[i] = onEdge ? S[1] : R.aether[3];
+            if (!onEdge) level.lightBuf[i] = addLight(level.lightBuf[i], R.aether[3], 0.55);
+          }
+      }
+    },
+    top(c, i, j, wx, wy) {
+      const edgeL = !c.left && i === 0, edgeR = !c.right && i === T - 1, edgeU = !c.up && j === 0, edgeD = !c.down && j === T - 1;
+      if (c.k === K.WALL) return [edgeU || edgeD ? S[6] : S[4], 0];
+      if (edgeL || edgeU) return [S[9], 0];
+      if (edgeR || edgeD) return [S[5], 0];
+      // flat roofs of grey slabs with the odd vent
+      if ((wx % 12 === 0) || (wy % 10 === 0)) return [S[5], 0];
+      return [S[7 - ((hash(wx >> 2, wy >> 2) % 9) === 0 ? 1 : 0)], 0];
+    },
+    front(c, i, j, fh, wx, wy) {
+      if (c.k === K.WALL) {
+        if (j === 0) return [S[6], 0];
+        return [(wx % 8 === 0 || j % 5 === 0) ? S[2] : S[3], 0];
+      }
+      if (j === 0) return [S[9], 0];
+      if (j >= fh - 2) return [S[4], 0];
+      // grey block facade with window bands: some windows lit in aether, a few in warm gold
+      const wcol = wx % 12, wrow = (j - 6) % 16;
+      if (j > 4 && j < fh - 8 && wcol >= 3 && wcol <= 8 && wrow >= 0 && wrow < 7) {
+        const r = rnd(Math.floor(wx / 12), Math.floor((j - 6) / 16), c.ty * 7);
+        if (r > 0.72) return [R.aether[5], R.aether[3]];
+        if (r > 0.6) return [R.seal[4], R.seal[2]];
+        return [S[2], 0];
+      }
+      return [(i === 0 && !c.left) ? S[8] : S[7], 0];
+    },
+  },
+  arena: {
+    void: S[0],
+    floor(k, x, y, tx, ty, level) {
+      const cx = level.pw / 2, cy = level.ph / 2, d = Math.hypot(x - cx, (y - cy) * 1.25);
+      // great slabs with cracks
+      const slab = (x % 32 === 0 || y % 24 === 0);
+      let c = slab ? S[1] : rnd(x >> 5, Math.floor(y / 24), 2) > 0.5 ? S[3] : S[2];
+      if (!slab && rnd(x, y, 7) > 0.985) c = S[1];
+      // the hex sigil the Hexborn are pulled through
+      const ring = Math.abs(d - 120) < 1.2 || Math.abs(d - 92) < 0.8 || Math.abs(d - 40) < 0.8;
+      const ang = Math.atan2(y - cy, x - cx), spoke = d < 120 && d > 40 && Math.abs(((ang / (Math.PI / 3)) % 1 + 1) % 1 - 0.5) > 0.493;
+      if (ring || spoke) c = R.hex[2];
+      return c;
+    },
+    decor(level) {
+      const cx = level.pw / 2, cy = level.ph / 2;
+      for (let y = 0; y < level.ph; y++)
+        for (let x = 0; x < level.pw; x++) {
+          const d = Math.hypot(x - cx, (y - cy) * 1.25);
+          if (Math.abs(d - 120) < 1.2) level.lightBuf[y * level.pw + x] = addLight(level.lightBuf[y * level.pw + x], R.hex[2], 0.5);
+        }
+    },
+    top(c, i, j) {
+      if ((!c.down && j === T - 1)) return [R.hex[3], R.hex[2]];
+      if ((!c.up && j === 0) || (!c.left && i === 0) || (!c.right && i === T - 1)) return [S[6], 0];
+      return [(i * 3 + j) % 9 === 0 ? S[2] : S[3], 0];
+    },
+    front(c, i, j, fh, wx) {
+      if (j === 0) return [S[7], 0];
+      if (j === fh - 1) return [S[1], 0];
+      const brick = j % 6 === 5 || (wx + (Math.floor(j / 6) % 2) * 8) % 16 === 0;
+      if (j === 8 && wx % 48 < 3) return [R.hex[4], R.hex[3]];
+      return [brick ? S[2] : j < 6 ? S[5] : S[4], 0];
+    },
+  },
+  dungeon: {
+    void: S[0],
+    floor(k, x, y, tx, ty) {
+      if (k === K.ALT) {
+        // broken circuit tiles
+        if (x % 8 === 0 || y % 8 === 0) return rnd(x >> 3, y >> 3, 4) > 0.7 ? R.aether[2] : S[1];
+        return S[3];
+      }
+      if (x % 8 === 0 || y % 8 === 0) return S[1];
+      const m = rnd(x >> 1, y >> 1, 3);
+      if (m > 0.93) return R.moss[2];
+      if (m > 0.86) return R.moss[1];
+      return rnd(x >> 3, y >> 3, 1) > 0.5 ? S[3] : S[2];
+    },
+    top(c, i, j, wx, wy) {
+      if (!c.down && j === T - 1) return [S[5], 0];
+      if ((!c.up && j === 0) || (!c.left && i === 0) || (!c.right && i === T - 1)) return [S[4], 0];
+      return [rnd(wx >> 1, wy >> 1, 5) > 0.8 ? S[1] : S[2], 0];
+    },
+    front(c, i, j, fh, wx, wy) {
+      if (j === 0) return [S[6], 0];
+      if (j >= fh - 2) return [S[1], 0];
+      const brick = j % 7 === 6 || (wx + (Math.floor(j / 7) % 2) * 6) % 12 === 0;
+      // a glyph glowing hex here and there, where the Lattice bled through
+      if (j > 6 && j < 13 && wx % 64 > 30 && wx % 64 < 33 && rnd(Math.floor(wx / 64), c.ty, 3) > 0.6) return [R.hex[4], R.hex[3]];
+      const m = rnd(wx, wy, 8);
+      return [brick ? S[1] : m > 0.9 ? R.moss[2] : j < 7 ? S[4] : S[3], 0];
+    },
+  },
+};

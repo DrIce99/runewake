@@ -1,0 +1,15 @@
+{
+  "name": "runewake",
+  "version": "1.0.0",
+  "description": "Runewake: action top-down fantasy-cyber con pixelfx",
+  "scripts": {
+    "dev": "node tools/serve.mjs",
+    "build": "node tools/build.mjs"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "type": "module",
+  "private": true
+}

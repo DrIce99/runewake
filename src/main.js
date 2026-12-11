@@ -1,0 +1,186 @@
+// Runewake: boot, the loop, scene changes and the save.
+import { Renderer, W, H } from "./engine/renderer.js";
+import { Input } from "./engine/input.js";
+import { unlockAudio, sfx } from "./engine/audio.js";
+import { World } from "./game/world.js";
+import { Player } from "./game/player.js";
+import { buildHome, buildCity, buildArena, buildDungeon } from "./game/scenes.js";
+import { FRAGMENTS } from "./game/story.js";
+import { UI } from "./ui.js";
+
+const SAVE_KEY = "runewake-save-v1";
+const fresh = () => ({ fragments: [], shards: 0, bestWave: 0, deepest: 0, started: false, runSeed: (Math.random() * 1e6) | 0 });
+
+class Game {
+  constructor() {
+    this.canvas = document.getElementById("screen");
+    this.rd = new Renderer(this.canvas);
+    this.input = new Input(this.canvas);
+    this.ui = new UI(this);
+    this.save = this.load();
+    this.state = "title";
+    this.paused = false;
+    this.locked = false;
+    this.world = null;
+    this.trans = null;
+    this.fit();
+    addEventListener("resize", () => this.fit());
+    const unlock = () => unlockAudio();
+    addEventListener("pointerdown", unlock);
+    addEventListener("keydown", unlock);
+    // the title screen plays over a quiet view of Wren's home
+    this.setScene(buildHome(this, "title"));
+    this.world.player.face = Math.PI / 2;
+    this.ui.title(this.save.started);
+    this.last = performance.now();
+    requestAnimationFrame((t) => this.frame(t));
+  }
+
+  load() {
+    try { return { ...fresh(), ...JSON.parse(localStorage.getItem(SAVE_KEY) ?? "{}") }; } catch { return fresh(); }
+  }
+  persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.save)); } catch {} }
+  addShards(n) { this.save.shards += n; this.persist(); }
+  record(k, v) { if (k === "bestWave") this.save.bestWave = Math.max(this.save.bestWave, v); if (k === "deepest") this.save.deepest = Math.max(this.save.deepest, v); this.persist(); }
+
+  fit() {
+    const s = Math.max(1, Math.min(Math.floor(innerWidth / W), Math.floor(innerHeight / H)) || 1);
+    const scale = innerWidth / W >= 2 && innerHeight / H >= 2 ? s : Math.min(innerWidth / W, innerHeight / H);
+    const stage = document.getElementById("stage");
+    stage.style.width = W * scale + "px";
+    stage.style.height = H * scale + "px";
+    stage.style.setProperty("--u", scale + "px");
+  }
+
+  newGame() {
+    this.save = fresh();
+    this.save.started = true;
+    this.persist();
+    this.state = "play";
+    this.goto("home", "new", () => this.checkStory({ start: true }));
+  }
+  continueGame() {
+    this.state = "play";
+    this.goto("home", "continue");
+  }
+
+  checkStory(trigger) {
+    const f = FRAGMENTS.find((f) => !this.save.fragments.includes(f.id) && Object.entries(trigger).every(([k, v]) => f.trigger[k] === v));
+    if (!f) return;
+    this.save.fragments.push(f.id);
+    this.persist();
+    setTimeout(() => {
+      this.ui.banner("Frammento recuperato", f.title);
+      this.ui.dialog(f.lines);
+    }, 600);
+  }
+
+  setScene(scene) {
+    const w = new World(this, scene);
+    const sp = scene.spawn;
+    const prev = this.world?.player;
+    const p = new Player(sp.x, sp.y);
+    p.face = sp.face ?? Math.PI / 2;
+    if (prev && prev.alive && this.state === "play") { p.hp = prev.hp; p.aether = prev.aether; p.flux = prev.flux; }
+    w.player = p;
+    w.snapCamera();
+    this.world = w;
+    this.ui.boss(null);
+    this.ui.combo(0);
+    this.ui.status("", "");
+  }
+
+  goto(where, arg, after) {
+    if (this.trans) return;
+    sfx("door");
+    this.trans = { t: 0, phase: "out", where, arg, after };
+  }
+  buildScene(where, arg) {
+    if (where === "home") return buildHome(this, arg);
+    if (where === "city") return buildCity(this, arg);
+    if (where === "arena") return buildArena(this);
+    if (where === "dungeon") {
+      if (arg === 1) this.save.runSeed = (Math.random() * 1e6) | 0;
+      this.record("deepest", arg);
+      return buildDungeon(this, arg);
+    }
+  }
+  playerDied() {
+    const sc = this.world.scene;
+    const info = sc.name === "arena" ? `Sei arrivata all'ondata ${sc.wave}. Record: ${this.save.bestWave}.` : sc.name === "dungeon" ? `Sei caduta al piano ${sc.floor} del Pozzo. Record: ${this.save.deepest}.` : "";
+    this.ui.results(info + ` Frammenti di Lattice: ${this.save.shards}.`);
+  }
+
+  /** The cursor is a pixel reticle in the game's own grid. */
+  drawReticle(w) {
+    const rd = this.rd, x = Math.round(rd.ox + this.input.mx), y = Math.round(rd.oy + this.input.my);
+    const c = w.scene.combat ? 0xffd8f03f : 0xffd8e6ef;
+    for (let i = 2; i <= 4; i++) for (const [dx, dy] of [[i, 0], [-i, 0], [0, i], [0, -i]]) { rd.put(x + dx, y + dy, c); rd.light(x + dx, y + dy, c, 0.3); }
+    rd.put(x, y, c);
+  }
+
+  // ------------------------------------------------------------ loop
+  frame(now) {
+    const rdt = Math.min(0.05, (now - this.last) / 1000);
+    this.last = now;
+    this.tick(rdt);
+    requestAnimationFrame((t) => this.frame(t));
+  }
+  tick(rdt) {
+    const w = this.world;
+    // scene transition: wipe out, rebuild, wipe in
+    if (this.trans) {
+      const tr = this.trans;
+      tr.t += rdt;
+      if (tr.phase === "out") {
+        this.rd.wipe = Math.min(1, tr.t / 0.35);
+        if (tr.t >= 0.4) {
+          const sc = this.buildScene(tr.where, tr.arg);
+          if (tr.arg === "death" || tr.arg === "new") { this.world = null; }
+          this.setScene(sc);
+          if (tr.arg === "death") this.world.player.hp = this.world.player.maxHp;
+          this.ui.place(sc.title, sc.subtitle);
+          tr.phase = "in"; tr.t = 0;
+          if (sc.name === "dungeon") this.checkStory({ floor: sc.floor });
+        }
+      } else {
+        this.rd.wipe = Math.max(0, 1 - tr.t / 0.35);
+        if (tr.t >= 0.35) { this.rd.wipe = 0; const after = tr.after; this.trans = null; after?.(); }
+      }
+    }
+    if (!w) return;
+    const frozen = this.paused || this.locked || this.state === "title";
+    if (this.state === "title") {
+      // drift the camera over the room
+      w.time += rdt;
+      w.cam.x = (w.level.pw - W) / 2 + Math.sin(w.time * 0.2) * 20;
+      w.cam.y = (w.level.ph - H) / 2 - 10 + Math.cos(w.time * 0.17) * 8;
+      for (const pr of w.props) pr.update?.(rdt, w);
+      w.player.anim.t += rdt;
+    } else if (!frozen) {
+      this.input.enabled = !this.locked && !this.trans;
+      w.update(rdt);
+      this.input.enabled = true;
+      // interactions
+      const p = w.player;
+      let best = null, bd = 1e9;
+      if (p.alive && !this.locked && !this.trans && w.enemies.every((e) => !e.alive) ) {
+        for (const it of w.interactables) { const d = Math.hypot(it.x - p.x, it.y - p.y); if (d < it.r && d < bd) { bd = d; best = it; } }
+      }
+      this.ui.prompt(best?.label);
+      if (best && this.input.pressed("f") && !this.locked) { sfx("confirm"); best.action(this); }
+      this.ui.hud(p, w.scene);
+    }
+    if (frozen) this.ui.prompt(null);
+    this.rd.aberr = Math.max(0, this.rd.aberr - rdt * 12);
+    this.rd.tint = Math.max(0, this.rd.tint - rdt * 3.5);
+    w.draw(this.rd);
+    const aiming = this.state === "play" && !frozen && !this.trans;
+    document.getElementById("stage").classList.toggle("playing", aiming);
+    if (aiming) this.drawReticle(w);
+    this.rd.present(frozen ? 0 : rdt);
+    this.input.endFrame();
+  }
+}
+
+document.fonts?.ready.finally(() => { window.game = new Game(); });
