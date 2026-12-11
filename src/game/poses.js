@@ -21,6 +21,15 @@ export const RUN_TRACK = [
   [0.44, { ...RUN_BASE, ffx: 9, ffy: -1, fbx: -9, fby: -6, toeB: true, bx: 3, by: -19, fx: 0 }],
 ];
 
+// the sprint: deeper lean, longer stride, blade dragged far back, the far arm pumping
+const SPRINT_BASE = { ...SW, crouch: 5, lean: 13, fx: -7, fy: -14, sa: 2.9, bx: 10, by: -21 };
+export const SPRINT_TRACK = [
+  [0, { ...SPRINT_BASE, ffx: 12, ffy: -1, fbx: -12, fby: -7, toeB: true, bx: 4, by: -18 }],
+  [0.085, { ...SPRINT_BASE, crouch: 2, ffx: 3, ffy: -8, fbx: -2, fby: 0, bx: 9, by: -22 }],
+  [0.17, { ...SPRINT_BASE, ffx: -11, ffy: -7, fbx: 12, fby: -1, toeF: true, bx: 14, by: -25, fx: -9 }],
+  [0.255, { ...SPRINT_BASE, crouch: 2, ffx: 0, ffy: 0, fbx: 3, fby: -8, bx: 9, by: -22 }],
+  [0.34, { ...SPRINT_BASE, ffx: 12, ffy: -1, fbx: -12, fby: -7, toeB: true, bx: 4, by: -18 }],
+];
 export const DASH = { ...SW, crouch: 8, lean: 11, fx: -7, fy: -13, sa: 2.85, bx: 11, by: -17, ffx: 11, ffy: -2, fbx: -11, fby: -4, toeB: true, ghost: 1 };
 export const BACKSTEP = { ...SW, crouch: 6, lean: -7, fx: 8, fy: -20, sa: -0.6, bx: 9, by: -22, ffx: 4, fbx: -12, fby: -3, toeF: true, ghost: 1 };
 export const DASH_END = { ...SW, crouch: 6, lean: 4, fx: 6, fy: -15, sa: 1.2, bx: 10, by: -19, ffx: 8, fbx: -9 };

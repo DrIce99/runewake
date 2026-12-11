@@ -17,7 +17,7 @@ Base presa da Zenless Zone Zero, tutto rimappabile da **Comandi e impostazioni**
 |---|---|
 | WASD / frecce | muoversi |
 | Clic sinistro | combo in quattro colpi |
-| Clic destro / Shift | schivata (annulla il recupero; senza direzione è un passo indietro) |
+| Clic destro / Shift | schivata (annulla il recupero; senza direzione è un passo indietro). Tenuta premuta: corsa, che finisce quando ti fermi o alla schivata successiva |
 | Spazio | parata |
 | E | Lancia d'etere (40 Etere) |
 | Q | Rintocco (Flusso pieno) |
@@ -26,6 +26,8 @@ Base presa da Zenless Zone Zero, tutto rimappabile da **Comandi e impostazioni**
 | Esc | pausa |
 
 Mira: *Mirino* (verso il cursore) oppure *Movimento e aggancio* (dove ti muovi, con mira semiautomatica).
+
+Arena e sale del Pozzo sono ampie (arena 58×42 tile, sale fino a 24×17, corridoi larghi 5) per lasciare spazio a schivate e corsa.
 
 **Oro** si para, **magenta** si schiva. Schivata all'ultimo istante: rallentatore e contrattacco.
 Parata perfetta: impact frame, stordimento, e i proiettili d'oro tornano indietro.

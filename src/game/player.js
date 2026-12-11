@@ -36,6 +36,7 @@ export class Player {
     this.comboIdx = 0; this.comboGap = 0;
     this.buffer = { attack: 0, dash: 0 };
     this.counterT = 0; this.afterDash = 0;
+    this.sprinting = false; this.trailT = 0;
     this.guardT = 0; this.guardCd = 0;
     this.ghosts = []; this.ghostAcc = 0;
     // the things that move after she does: scarf, ponytail, the two tails of her coat
@@ -115,23 +116,31 @@ export class Player {
 
     switch (this.state) {
       case "move": {
-        const sp = 96;
+        // the sprint ends when she stops moving (or with the next dodge, in startDash)
+        if (this.sprinting && !(ax || ay)) this.sprinting = false;
+        const sp = this.sprinting ? 168 : 96;
         const tvx = ax * sp, tvy = ay * sp, k = 1 - Math.pow(0.0001, dt);
         this.vx += (tvx - this.vx) * k;
         this.vy += (tvy - this.vy) * k;
         this.moveBy(this.vx * dt, this.vy * dt, w);
-        if (mode === "mouse") this.face = turnToward(this.face, aim, dt * 18);
+        if (this.sprinting) this.face = turnToward(this.face, Math.atan2(ay, ax), dt * 12);
+        else if (mode === "mouse") this.face = turnToward(this.face, aim, dt * 18);
         else if (ax || ay) this.face = turnToward(this.face, Math.atan2(ay, ax), dt * 16);
         else if (this.lock) this.face = turnToward(this.face, aim, dt * 10);
         const moving = Math.hypot(this.vx, this.vy) > 14;
-        const want = moving ? P.RUN_TRACK : P.IDLE_TRACK;
-        if (this.anim.track !== want) this.play(want, moving ? 0.44 : 1.2, 0);
-        if (moving) { this.stepT += dt; if (this.stepT > 0.22) { this.stepT = 0; this.dust(w, 2); } }
+        const want = !moving ? P.IDLE_TRACK : this.sprinting ? P.SPRINT_TRACK : P.RUN_TRACK;
+        if (this.anim.track !== want) this.play(want, !moving ? 1.2 : this.sprinting ? 0.34 : 0.44, 0);
+        if (moving) { this.stepT += dt; if (this.stepT > (this.sprinting ? 0.12 : 0.22)) { this.stepT = 0; this.dust(w, this.sprinting ? 4 : 2); } }
+        if (this.sprinting) {
+          // a thin wake of aether behind her
+          this.trailT += dt;
+          if (this.trailT > 0.07) { this.trailT = 0; this.ghosts.push({ q: this.finalPose(), x: this.x, y: this.y, age: 0.1, c: R.aether[4] }); }
+        }
         if (canAct) {
-          if (this.buffer.attack > 0) { this.buffer.attack = 0; this.beginAttack(w, aim); }
-          else if (this.buffer.parry > 0 && this.guardCd <= 0) { this.buffer.parry = 0; this.startGuard(w, aim); }
-          else if (inp.tap("skill")) this.tryskill(w, aim);
-          else if (inp.tap("ult")) this.tryUlt(w);
+          if (this.buffer.attack > 0) { this.buffer.attack = 0; if (this.sprinting) { this.sprinting = false; this.beginAttack(w, aim, DASH_ATTACK); } else this.beginAttack(w, aim); }
+          else if (this.buffer.parry > 0 && this.guardCd <= 0) { this.buffer.parry = 0; this.sprinting = false; this.startGuard(w, aim); }
+          else if (inp.tap("skill")) { this.sprinting = false; this.tryskill(w, aim); }
+          else if (inp.tap("ult")) { this.sprinting = false; this.tryUlt(w); }
         }
         break;
       }
@@ -161,6 +170,7 @@ export class Player {
 
   // ------------------------------------------------------------ dash
   startDash(dir, w, back = false) {
+    this.sprinting = false;
     const l = Math.hypot(dir[0], dir[1]) || 1;
     this.dashDir = [dir[0] / l, dir[1] / l];
     this.state = "dash";
@@ -192,7 +202,14 @@ export class Player {
       this.state = "move";
       this.phasing = false;
       this.afterDash = 0.22;
-      this.vx = this.dashDir[0] * 60; this.vy = this.dashDir[1] * 60;
+      // dodge still held at the end of the dash: break into a sprint (ZZZ-style)
+      const [ax, ay] = w.game.input.axis();
+      if (w.game.input.act("dodge") && (ax || ay)) {
+        this.sprinting = true;
+        this.vx = this.dashDir[0] * 168; this.vy = this.dashDir[1] * 168;
+        this.play(P.SPRINT_TRACK, 0.34, 0);
+        sfx("dash");
+      } else { this.vx = this.dashDir[0] * 60; this.vy = this.dashDir[1] * 60; }
     }
   }
 
@@ -387,6 +404,7 @@ export class Player {
     w.addCombo();
   }
   hurt(w, dmg, src) {
+    this.sprinting = false;
     this.hp = Math.max(0, this.hp - dmg);
     w.number(this.x, this.y - 40, dmg, "hurt", this.h);
     sfx("hurt");

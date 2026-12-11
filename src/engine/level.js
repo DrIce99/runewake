@@ -389,14 +389,14 @@ export const THEMES = {
   arena: {
     void: S[0],
     floor(k, x, y, tx, ty, level) {
-      const cx = level.pw / 2, cy = level.ph / 2, d = Math.hypot(x - cx, (y - cy) * 1.25);
+      const cx = level.pw / 2, cy = level.ph / 2, d = Math.hypot(x - cx, (y - cy) * 1.4), [R1, R2, R3] = level.rings ?? [120, 92, 40];
       // great slabs with cracks
       const slab = (x % 32 === 0 || y % 24 === 0);
       let c = slab ? S[1] : rnd(x >> 5, Math.floor(y / 24), 2) > 0.5 ? S[3] : S[2];
       if (!slab && rnd(x, y, 7) > 0.985) c = S[1];
       // the hex sigil the Hexborn are pulled through
-      const ring = Math.abs(d - 120) < 1.2 || Math.abs(d - 92) < 0.8 || Math.abs(d - 40) < 0.8;
-      const ang = Math.atan2(y - cy, x - cx), spoke = d < 120 && d > 40 && Math.abs(((ang / (Math.PI / 3)) % 1 + 1) % 1 - 0.5) > 0.493;
+      const ring = Math.abs(d - R1) < 1.4 || Math.abs(d - R2) < 0.9 || Math.abs(d - R3) < 0.9;
+      const ang = Math.atan2(y - cy, x - cx), spoke = d < R1 && d > R3 && Math.abs(((ang / (Math.PI / 3)) % 1 + 1) % 1 - 0.5) > 0.496;
       if (ring || spoke) c = R.hex[2];
       return c;
     },
@@ -404,8 +404,8 @@ export const THEMES = {
       const cx = level.pw / 2, cy = level.ph / 2;
       for (let y = 0; y < level.ph; y++)
         for (let x = 0; x < level.pw; x++) {
-          const d = Math.hypot(x - cx, (y - cy) * 1.25);
-          if (Math.abs(d - 120) < 1.2) level.lightBuf[y * level.pw + x] = addLight(level.lightBuf[y * level.pw + x], R.hex[2], 0.5);
+          const d = Math.hypot(x - cx, (y - cy) * 1.4);
+          if (Math.abs(d - (level.rings?.[0] ?? 120)) < 1.4) level.lightBuf[y * level.pw + x] = addLight(level.lightBuf[y * level.pw + x], R.hex[2], 0.5);
         }
     },
     top(c, i, j) {

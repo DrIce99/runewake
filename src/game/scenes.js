@@ -150,14 +150,16 @@ function waveRoster(n) {
 }
 
 export function buildArena(game) {
-  const W = 34, H = 26, g = grid(W, H), cx = 17, cy = 13;
+  // a wide ring: room to dodge, circle and kite (it will matter even more once the camera goes 3D)
+  const W = 58, H = 42, g = grid(W, H), cx = 29, cy = 21, RX = 26, RY = 18;
   for (let y = 0; y < H; y++)
     for (let x = 0; x < W; x++) {
-      const d = ((x + 0.5 - cx) / 15) ** 2 + ((y + 0.5 - cy) / 10.5) ** 2;
+      const d = ((x + 0.5 - cx) / RX) ** 2 + ((y + 0.5 - cy) / RY) ** 2;
       if (d < 1) g.set(x, y, K.FLOOR);
       else if (d < 1.45) g.set(x, y, K.WALL, y > cy + 3 ? 10 : 26);
     }
-  const level = new Level({ w: W, h: H, theme: "arena", kinds: g.kinds, heights: g.heights, lights: [{ x: 272, y: 208, r: 120, c: R.hex[1], k: 0.25 }] });
+  const level = new Level({ w: W, h: H, theme: "arena", kinds: g.kinds, heights: g.heights, rings: [300, 225, 90],
+    lights: [{ x: W * T / 2, y: H * T / 2, r: 200, c: R.hex[1], k: 0.22 }, ...[0, 1, 2, 3, 4, 5].map((i) => ({ x: W * T / 2 + Math.cos(i * Math.PI / 3) * 330, y: H * T / 2 + Math.sin(i * Math.PI / 3) * 230, r: 70, c: R.aether[3], k: 0.3 }))] });
   const center = { x: W * T / 2, y: H * T / 2 + 10 };
   const exit = portal(center.x, center.y - 4);
   const scene = {
@@ -190,10 +192,10 @@ export function buildArena(game) {
       let x, y, tries = 0;
       do {
         const a = Math.random() * Math.PI * 2, r = Math.random();
-        x = center.x + Math.cos(a) * 200 * Math.sqrt(r);
-        y = center.y - 10 + Math.sin(a) * 130 * Math.sqrt(r);
+        x = center.x + Math.cos(a) * 340 * Math.sqrt(r);
+        y = center.y - 10 + Math.sin(a) * 230 * Math.sqrt(r);
         tries++;
-      } while ((level.boxHits(x, y, 8, 6) || Math.hypot(x - p.x, y - p.y) < 90) && tries < 60);
+      } while ((level.boxHits(x, y, 8, 6) || Math.hypot(x - p.x, y - p.y) < 110 || Math.hypot(x - p.x, y - p.y) > 300) && tries < 80);
       w.enemies.push(new Enemy(type, x, y, { hpScale: 1 + (this.wave - 1) * 0.06, dmgScale: 1 + (this.wave - 1) * 0.04 }));
     },
     clearWave(w) {
@@ -231,7 +233,7 @@ function dropLoot(w, e) {
 // =================================================================== DUNGEON (procedural floors)
 export function buildDungeon(game, floor = 1) {
   const R0 = rng(floor * 977 + (game.save.runSeed ?? 1));
-  const GW = 4, GH = 4, CW = 20, CH = 16, W = GW * CW + 2, H = GH * CH + 3;
+  const GW = 4, GH = 4, CW = 30, CH = 23, W = GW * CW + 2, H = GH * CH + 3;
   const g = grid(W, H);
   // a random spanning walk over the cell grid
   const want = Math.min(GW * GH, 6 + Math.min(5, floor));
@@ -251,7 +253,7 @@ export function buildDungeon(game, floor = 1) {
   }
   const rooms = [];
   for (const c of cells.values()) {
-    const rw = R0.int(10, CW - 5), rh = R0.int(8, CH - 5);
+    const rw = R0.int(16, CW - 6), rh = R0.int(12, CH - 6);
     const x0 = 1 + c.gx * CW + R0.int(2, CW - rw - 2), y0 = 2 + c.gy * CH + R0.int(2, CH - rh - 2);
     c.room = { x0, y0, x1: x0 + rw - 1, y1: y0 + rh - 1, cx: x0 + (rw >> 1), cy: y0 + (rh >> 1), cell: c, state: "idle", doors: [], enemies: [] };
     rooms.push(c.room);
@@ -262,10 +264,19 @@ export function buildDungeon(game, floor = 1) {
     const A = cells.get(a).room, B = cells.get(b).room;
     let x = A.cx, y = A.cy;
     const horizFirst = A.cell.gy === B.cell.gy;
-    const stepX = () => { while (x !== B.cx) { for (let k = -1; k <= 1; k++) carve(x, y + k); x += Math.sign(B.cx - x); } };
-    const stepY = () => { while (y !== B.cy) { for (let k = -1; k <= 1; k++) carve(x + k, y); y += Math.sign(B.cy - y); } };
+    // Z-shaped: leave A straight out of its centre, turn in the gap between the rooms, enter B the same way,
+    // so a corridor never skims along a room's wall
+    const toX = (tx) => { while (x !== tx) { for (let k = -2; k <= 2; k++) carve(x, y + k); x += Math.sign(tx - x); } };
+    const toY = (ty) => { while (y !== ty) { for (let k = -2; k <= 2; k++) carve(x + k, y); y += Math.sign(ty - y); } };
+    if (horizFirst) { const mid = Math.round(((A.cx < B.cx ? A.x1 : A.x0) + (A.cx < B.cx ? B.x0 : B.x1)) / 2); toX(mid); toY(B.cy); toX(B.cx); }
+    else { const mid = Math.round(((A.cy < B.cy ? A.y1 : A.y0) + (A.cy < B.cy ? B.y0 : B.y1)) / 2); toY(mid); toX(B.cx); toY(B.cy); }
+    for (let k = -2; k <= 2; k++) for (let j = -2; j <= 2; j++) carve(x + k, y + j);
+    continue;
+    // corridors five tiles wide: a fight can spill into them without getting cramped
+    const stepX = () => { while (x !== B.cx) { for (let k = -2; k <= 2; k++) carve(x, y + k); x += Math.sign(B.cx - x); } };
+    const stepY = () => { while (y !== B.cy) { for (let k = -2; k <= 2; k++) carve(x + k, y); y += Math.sign(B.cy - y); } };
     if (horizFirst) { stepX(); stepY(); } else { stepY(); stepX(); }
-    for (let k = -1; k <= 1; k++) for (let j = -1; j <= 1; j++) carve(x + k, y + j);
+    for (let k = -2; k <= 2; k++) for (let j = -2; j <= 2; j++) carve(x + k, y + j);
   }
   // walls wrap the floor; south walls are low so the room stays readable
   const floorish = (x, y) => { const k = g.get(x, y); return k === K.FLOOR || k === K.ALT; };
@@ -289,7 +300,10 @@ export function buildDungeon(game, floor = 1) {
   for (const r of rooms) { const d = Math.abs(r.cx - start.cx) + Math.abs(r.cy - start.cy); if (d > fd) { fd = d; far = r; } }
   start.state = "cleared";
   far.stairs = true;
-  const lights = rooms.map((r) => ({ x: r.cx * T + 8, y: r.cy * T + 8, r: 60, c: r === start ? R.aether[2] : R.hex[1], k: 0.3 }));
+  const lights = rooms.flatMap((r) => [
+    { x: r.cx * T + 8, y: r.cy * T + 8, r: 110, c: r === start ? R.aether[2] : R.hex[1], k: 0.28 },
+    { x: (r.x0 + 2) * T, y: (r.y0 + 2) * T, r: 50, c: R.aether[2], k: 0.25 }, { x: (r.x1 - 1) * T, y: (r.y0 + 2) * T, r: 50, c: R.aether[2], k: 0.25 },
+  ]);
   const level = new Level({ w: W, h: H, theme: "dungeon", kinds: g.kinds, heights: g.heights, lights });
   const exit = portal(start.cx * T + 8, start.y0 * T + 40);
   const stairsPos = { x: far.cx * T + 8, y: far.cy * T + 8 };
@@ -322,9 +336,9 @@ export function buildDungeon(game, floor = 1) {
       for (const [x, y] of r.doors) level.dyn[y * W + x] = 1;
       // push the player off a doorway they might be standing on
       sfx("teleHex");
-      const n = r.stairs && boss ? 0 : Math.min(7, 2 + Math.floor(floor * 0.8) + R0.int(0, 2));
+      const n = r.stairs && boss ? 0 : Math.min(9, 3 + Math.floor(floor * 0.9) + R0.int(0, 2));
       const pool = ["husk", "husk", ...(floor >= 2 ? ["gunner"] : []), ...(floor >= 3 ? ["lancer"] : [])];
-      const types = r.stairs && boss ? ["warden", "husk", "gunner"] : Array.from({ length: n }, () => pool[R0.int(0, pool.length - 1)]);
+      const types = r.stairs && boss ? ["warden", "husk", "gunner", "lancer"] : Array.from({ length: n }, () => pool[R0.int(0, pool.length - 1)]);
       types.forEach((t, i) => {
         let x, y, tries = 0;
         do { x = (R0.range(r.x0 + 1, r.x1)) * T; y = (R0.range(r.y0 + 1.5, r.y1 + 0.5)) * T; tries++; } while ((level.boxHits(x, y, 8, 6) || Math.hypot(x - w.player.x, y - w.player.y) < 70) && tries < 50);

@@ -204,7 +204,7 @@ export class UI {
         <p class="hint">Clicca uno spazio e premi un tasto o un pulsante del mouse. Canc lo svuota, Esc annulla.</p>
         <div class="binds">${rows}</div>
       </section>
-      <p class="rule"><b class="gold">Oro</b> puoi parare. <b class="hex">Magenta</b> devi schivare. Schiva all'ultimo per rallentare il tempo, poi attacca subito per il contrattacco. Senza direzione, la schivata è un passo indietro.</p>
+      <p class="rule"><b class="gold">Oro</b> puoi parare. <b class="hex">Magenta</b> devi schivare. Schiva all'ultimo per rallentare il tempo, poi attacca subito per il contrattacco. Senza direzione, la schivata è un passo indietro. Tieni premuta la schivata per correre: la corsa finisce quando ti fermi o con la schivata successiva.</p>
       <nav class="row"><button data-a="back">Indietro</button><button data-a="reset">Ripristina i predefiniti</button></nav>`, (m) => {
       const again = () => { this.menuKind = this.menuKind === "title-settings" ? "title" : "pause"; this.settings(back); };
       m.querySelectorAll("[data-aim]").forEach((b) => (b.onclick = () => { st.aim = b.dataset.aim; this.game.saveSettings(); sfx("confirm"); again(); }));

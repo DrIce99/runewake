@@ -54,7 +54,7 @@ mouse compreso), salvati nel browser.
 | Azione | Predefinito | Note |
 |---|---|---|
 | Combo | Clic sinistro | 4 colpi con buffer d'input 0.3 s |
-| Schivata | Clic destro / Shift sinistro | invulnerabile 0.3 s, annulla il recupero; senza direzione è un passo indietro |
+| Schivata | Clic destro / Shift sinistro | invulnerabile 0.3 s, annulla il recupero; senza direzione è un passo indietro. Tenuta: corsa (168 px/s contro 96), finisce fermandosi o con la schivata successiva; attaccare in corsa fa l'affondo |
 | Parata | Spazio | finestra 0.2 s, poi 0.25 s scoperto |
 | Abilità | E | Lancia d'etere, costa 40 Etere |
 | Suprema | Q | Rintocco, richiede Flusso pieno |
