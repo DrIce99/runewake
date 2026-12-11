@@ -38,6 +38,14 @@ const M = {
   pelvis: 19.7, spine1: 2.8, spine2: 4.6, shoulderUp: 2.5, shoulderOut: 5.9, neckUp: 4.0, headUp: 3.1,
   hipDown: 1.1, hipOut: 2.8, thigh: 8.6, shin: 8.3, upper: 7.6, fore: 7.4, turn: 36 * DEG,
 };
+// Runewake patch: body builds. A pose may name a build (`body: "name"`), registered with registerBody(); every value is
+// a multiplier of the stock figure (1 = unchanged). Thicknesses only, plus shoulder width and the head: limb lengths stay,
+// so every act and pose still lands its hands and feet where it means to.
+export const DEFAULT_BUILD = { head: 1, hair: 1, neck: 1, shoulders: 1, chest: 1, bust: 0, waist: 1, hips: 1, arms: 1, legs: 1 };
+const BODIES = new Map();
+/** Register (or replace) a named build; poses with { body: name } are drawn with it. */
+export function registerBody(name, build) { BODIES.set(name, { ...DEFAULT_BUILD, ...build }); for (const k of [...CACHE.keys()]) if (k.includes("body" + name + ",")) CACHE.delete(k); }
+const buildOf = (q) => (q.body && BODIES.get(q.body)) || DEFAULT_BUILD;
 /** Standing easy, in screen terms: hands and feet are where they should end up, y negative is up. */
 export const STAND = { lean: 0, crouch: 0, yaw: 0, fx: -3, fy: -15, bx: 5, by: -15, ffx: -2, ffy: -4, fbx: 3, fby: -4 };
 
@@ -97,7 +105,7 @@ function solve(pose) {
   const head = add(neck, mv(Rh, [0.15, M.headUp, 0]));
   // the arms: shoulders reach a little towards a far hand
   const pick = (s, target) => {
-    const base = add(chest, mv(Rc, [0, M.shoulderUp, s * M.shoulderOut])), to = sub(target, base), d = len(to);
+    const base = add(chest, mv(Rc, [0, M.shoulderUp, s * M.shoulderOut * buildOf(q).shoulders])), to = sub(target, base), d = len(to);
     return add(base, mul(unit(to), Math.min(1.8, Math.max(0, d - 11) * 0.35)));
   };
   const nearT = [q.fx, -q.fy, nearZ];
@@ -197,37 +205,44 @@ const PART = { pelvis: 1, waist: 2, chest: 3, neck: 4, head: 5, face: 6, upperN:
 const useFrame = (name) => { curFrameIndex = FRAME_IDS.indexOf(name); };
 
 function drawBody(S) {
-  const { B, armN, armF, legN, legF, sN, sF, hipN, hipF, turn } = S, F_ = (name) => B[name];
+  const { B, armN, armF, legN, legF, sN, sF, hipN, hipF, turn } = S, F_ = (name) => B[name], b = buildOf(S.q);
   useFrame("pelvis");
-  ellipsoid(add(F_("pelvis").t, mv(F_("pelvis").R, [0, -0.2, 0])), F_("pelvis").R, [2.9, 2.6, 4.2], PART.pelvis, 0);
+  ellipsoid(add(F_("pelvis").t, mv(F_("pelvis").R, [0, -0.2, 0])), F_("pelvis").R, [2.9 * b.hips, 2.6, 4.2 * b.hips], PART.pelvis, 0);
   useFrame("waist");
-  sweep(F_("pelvis").t, F_("chest").t, 3, 3.3, PART.waist, 1);
+  sweep(F_("pelvis").t, F_("chest").t, 3 * b.waist, 3.3 * b.waist, PART.waist, 1);
   useFrame("chest");
-  ellipsoid(add(F_("chest").t, mv(F_("chest").R, [0.2, 0.9, 0])), F_("chest").R, [3.4, 4.2, 5.5], PART.chest, 0);
+  ellipsoid(add(F_("chest").t, mv(F_("chest").R, [0.2, 0.9, 0])), F_("chest").R, [3.4 * b.chest, 4.2, 5.5 * b.shoulders], PART.chest, 0);
+  if (b.bust > 0.05) {
+    // two soft volumes on the front of the chest, part of the chest (and of its clothes)
+    const r = 1.1 + 1.5 * b.bust, fwd = 3.4 * b.chest * 0.62 + b.bust * 0.9;
+    for (const side of [-1, 1]) sphere(add(F_("chest").t, mv(F_("chest").R, [fwd, 0.4 - b.bust * 0.3, side * 2.1 * b.shoulders])), r, PART.chest, 0);
+  }
   useFrame("neck");
-  sweep(F_("neck").t, add(F_("neck").t, mv(F_("head").R, [0, 1.6, 0])), 1.25, 1.15, PART.neck, 1);
+  sweep(F_("neck").t, add(F_("neck").t, mv(F_("head").R, [0, 1.6, 0])), 1.25 * b.neck, 1.15 * b.neck, PART.neck, 1);
   useFrame("head");
-  ellipsoid(F_("head").t, F_("head").R, [3, 3.3, 2.8], PART.head, 0);
-  ellipsoid(add(F_("head").t, mv(F_("head").R, [0.85, -0.45, 0])), F_("head").R, [2.4, 2.7, 2.35], PART.face, 0);
+  const hd = b.head, hv = b.hair;
+  // more hair grows the skull back, up and out to the sides, never over the face
+  ellipsoid(add(F_("head").t, mv(F_("head").R, [-3 * hd * (hv - 1), 0.8 * hd * (hv - 1), 0])), F_("head").R, [3 * hd * hv, 3.3 * hd * (0.85 + 0.15 * hv), 2.8 * hd * Math.sqrt(hv)], PART.head, 0);
+  ellipsoid(add(F_("head").t, mv(F_("head").R, [0.85 * hd, -0.45 * hd, 0])), F_("head").R, [2.4 * hd, 2.7 * hd, 2.35 * hd], PART.face, 0);
   const arm = (far, A, sh, up, el, fo, ha, nameU, nameF) => {
     curDim = far ? 1 : 0;
     useFrame(nameU);
-    sphere(sh, 2.5, up, 0);
-    sweep(sh, A.joint, 2.1, 1.6, up, 0);
-    sphere(A.joint, 1.45, el, 1);
+    sphere(sh, 2.5 * Math.sqrt(b.arms * b.shoulders), up, 0);
+    sweep(sh, A.joint, 2.1 * b.arms, 1.6 * b.arms, up, 0);
+    sphere(A.joint, 1.45 * b.arms, el, 1);
     useFrame(nameF);
-    sweep(A.joint, A.end, 1.6, 1.2, fo, 0, 0.15);
-    sphere(A.end, 1.9, ha, 0);
+    sweep(A.joint, A.end, 1.6 * b.arms, 1.2 * b.arms, fo, 0, 0.15);
+    sphere(A.end, 1.9 * Math.min(1.2, Math.max(0.85, b.arms)), ha, 0);
     curDim = 0;
   };
   arm(false, armN, sN, PART.upperN, PART.elbowN, PART.foreN, PART.handN, "upperN", "foreN");
   arm(true, armF, sF, PART.upperF, PART.elbowF, PART.foreF, PART.handF, "upperF", "foreF");
   const leg = (far, L, hip, th, kn, sh, fo, nameT, nameS, nameFt) => {
     useFrame(nameT);
-    sweep(hip, L.joint, 3.2, 2.2, th, 0);
-    sphere(L.joint, 1.9, kn, 1);
+    sweep(hip, L.joint, 3.2 * b.legs * Math.sqrt(b.hips), 2.2 * b.legs, th, 0);
+    sphere(L.joint, 1.9 * b.legs, kn, 1);
     useFrame(nameS);
-    sweep(L.joint, L.end, 2.15, 1.4, sh, 0, 0.4);
+    sweep(L.joint, L.end, 2.15 * b.legs, 1.4 * b.legs, sh, 0, 0.4);
     useFrame(nameFt);
     const R = F_(nameFt).R, a = F_(nameFt).t;
     sweep(add(a, mv(R, [-1.5, -0.6, 0])), add(a, mv(R, [4.6, -1.1, 0])), 1.7, 1.25, fo, 0);
@@ -496,7 +511,7 @@ export function skeleton(pose) {
   if (whole) turnAll(S, whole);
   const { B, armN, armF, legN, legF, sN, sF, hipN, hipF } = S, at = (f, v) => add(f.t, mv(f.R, v));
   const J = {
-    pelvis: B.pelvis.t, waist: B.waist.t, chest: B.chest.t, neck: B.neck.t, head: B.head.t, crown: at(B.head, [0, 3.3, 0]),
+    pelvis: B.pelvis.t, waist: B.waist.t, chest: B.chest.t, neck: B.neck.t, head: B.head.t, crown: at(B.head, [0, 3.3 * buildOf(q).head * (0.85 + 0.15 * buildOf(q).hair), 0]),
     shoulderN: sN, elbowN: armN.joint, handN: armN.end, shoulderF: sF, elbowF: armF.joint, handF: armF.end,
     hipN, kneeN: legN.joint, ankleN: legN.end, toeN: at(B.footN, [4.6, -1.1, 0]), hipF, kneeF: legF.joint, ankleF: legF.end, toeF: at(B.footF, [4.6, -1.1, 0]),
   };

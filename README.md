@@ -23,14 +23,45 @@ Base presa da Zenless Zone Zero, tutto rimappabile da **Comandi e impostazioni**
 | Q | Rintocco (Flusso pieno) |
 | Clic rotella | aggancio bersaglio, in mira "Movimento e aggancio" (rotella: cambia bersaglio) |
 | F | interagire |
-| Esc | pausa |
+| Esc | pausa, indietro nei menu; in un dialogo lo salta |
+| M | mappa (anche un clic sulla minimappa) |
+| Tab o I | equipaggiamento (Q/E cambiano scheda, 1-4 scelgono lo slot della combo) |
+| O | comandi e impostazioni |
+| J | archivio dei frammenti |
+| P | pausa |
+| H | nasconde o mostra l'interfaccia |
+| F2 | schermo intero |
+| F9 | foto della schermata (PNG 4x, senza interfaccia) |
+
+Ogni scorciatoia apre il suo menu da qualsiasi punto e lo richiude se è già aperto. In **Comandi e impostazioni > Gioco**:
+volume, intensità degli scossoni, numeri del danno, pausa automatica quando la finestra perde il focus, ombre dinamiche.
+
+**Mappa.** La minimappa in alto a destra segue Wren; M apre la mappa intera, inquadrata su ciò che hai esplorato.
+Si scopre solo ciò che Wren vede: raggio di 9 tile, i muri fermano la vista. Nel Pozzo le sale ancora da liberare
+sono tinte di magenta; i nemici compaiono solo se sono in vista. Città e casa ricordano l'esplorazione tra una visita e l'altra.
 
 Mira: *Mirino* (verso il cursore) oppure *Movimento e aggancio* (dove ti muovi, con mira semiautomatica).
 
 Arena e sale del Pozzo sono ampie (arena 58×42 tile, sale fino a 24×17, corridoi larghi 5) per lasciare spazio a schivate e corsa.
+I piani del Pozzo sono il doppio di prima: griglia 6×5 di celle e da 14 a 22 sale per piano. La corsa va a 336 px/s,
+con la falcata accelerata e la camera che anticipa la direzione, per attraversarli in fretta.
 
 **Oro** si para, **magenta** si schiva. Schivata all'ultimo istante: rallentatore e contrattacco.
 Parata perfetta: impact frame, stordimento, e i proiettili d'oro tornano indietro.
+
+## Editor della skin
+
+`skin-editor.html` (con `npm run dev`: http://localhost:5173/skin-editor.html, oppure `dist/skin-editor.html` con un doppio clic).
+Non si disegna nulla: per ogni zona (capelli, pelle, cappotto, fascia, bracciali, lama...) scegli un colore e i
+4 toni di pixel art si calcolano da soli (luce verso l'oro, ombre verso il viola). Un clic su un tono lo ritocca a mano.
+Ci sono preset, una palette casuale coerente, un cursore che ruota tutte le tinte, la corporatura (testa, volume dei
+capelli, collo, spalle, torace, seno, vita, fianchi, braccia, gambe: lo spessore, non la lunghezza), il volto (occhi anime,
+punto o sottili, frangia, riflesso sui capelli, guance, bocca), la lunghezza di sciarpa, coda e falde, e un'anteprima
+animata (fermo, corsa, scatto, combo, parata) con primo piano del volto, disegnata con lo stesso codice del gioco.
+L'arma non fa parte della skin: le armi diventeranno oggetti con un moveset proprio (vedi DESIGN.md); la skin ne decide solo la tinta.
+
+- **Applica al gioco**: se il gioco è aperto in un'altra scheda dello stesso indirizzo si aggiorna subito.
+- **Esporta / Importa .json**: per passare la skin a mano; nel gioco, *Comandi e impostazioni > Aspetto > Importa skin*.
 
 ## Progressione
 
@@ -51,6 +82,8 @@ src/palette.js             i sette colori e le rampe derivate
 src/engine/                renderer pixelfx, livelli 2.5D, input, audio sintetizzato
 src/game/body.js           personaggi: lo scheletro 3D di pixelfx vestito parte per parte, catene fisiche (capelli, falde, sciarpa)
 src/game/moves.js          catalogo di mosse, abilità, supreme, curva dei livelli
+src/game/skin.js           la skin come dati: colori base, rampe automatiche, corporatura, volto, lunghezza degli accessori
+skin-editor.html, editor.css, src/editor/   l'editor della skin
 src/game/abilities.js      gli incantesimi: tempi d'impatto, danni, effetti pixelfx
 src/game/player.js         Wren: combo, scatto, parata, abilità, sciarpa fisica, x-ray dietro i muri
 src/game/enemies.js        Hexborn: Mutaforma, Lanciere, Cecchino, Custode (boss)

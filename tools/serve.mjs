@@ -18,4 +18,4 @@ createServer(async (req, res) => {
   } catch {
     res.writeHead(404); res.end("not found");
   }
-}).listen(port, () => console.log(`Runewake su http://localhost:${port}`));
+}).listen(port, () => console.log(`Runewake su http://localhost:${port}\nEditor della skin su http://localhost:${port}/skin-editor.html`));

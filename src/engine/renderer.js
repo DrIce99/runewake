@@ -115,8 +115,8 @@ export class Renderer {
     const i = sy * W + sx;
     this.frame.light[i] = addLight(this.frame.light[i], c, k);
   }
-  /** Darken what is already drawn (shadows): a dithered ink pass. */
-  shade(x, y, k) {
+  /** Darken what is already drawn (shadows): a dithered ink pass. With `light`, the lamplight there is blocked too. */
+  shade(x, y, k, light = 0) {
     x = Math.floor(x); y = Math.floor(y);
     const sx = x - this.frame.ox, sy = y - this.frame.oy;
     if (sx < 0 || sy < 0 || sx >= W || sy >= H) return;
@@ -124,6 +124,10 @@ export class Renderer {
     if (!c) return;
     const f = 1 - k;
     this.frame.color[i] = (255 << 24) | ((((c >>> 16) & 255) * f) << 16) | ((((c >>> 8) & 255) * f) << 8) | ((c & 255) * f);
+    if (light > 0) {
+      const l = this.frame.light[i], g = Math.max(0, 1 - light);
+      if (l) this.frame.light[i] = ((255 << 24) | ((((l >>> 16) & 255) * g) << 16) | ((((l >>> 8) & 255) * g) << 8) | ((l & 255) * g)) >>> 0;
+    }
   }
   shadow(x, y, rx, ry, k = 0.45) {
     for (let j = -ry; j <= ry; j++)

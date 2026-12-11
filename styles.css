@@ -196,3 +196,29 @@ kbd { font-family: "Handjet"; font-weight: 700; display: inline-grid; place-item
 #menu.menu-forge nav.row { position: absolute; top: calc(var(--u) * 12); right: calc(var(--u) * 26); margin: 0; }
 #menu.menu-forge .entry p { font-size: calc(var(--u) * 6); }
 #menu.menu-forge .entry { padding: calc(var(--u) * 1.5) 0; }
+
+/* ---------------- shortcuts and quality of life */
+#menu nav button kbd { margin-left: calc(var(--u) * 4); vertical-align: middle; font-size: calc(var(--u) * 5.5); height: calc(var(--u) * 7); min-width: calc(var(--u) * 7); border-color: var(--pietra); color: var(--cenere); }
+#menu nav button:hover kbd, #menu nav button:focus-visible kbd { border-color: var(--etere); color: var(--etere); }
+#menu .keys { margin: calc(var(--u) * 8) 0 0; font-size: calc(var(--u) * 6.5); color: var(--cenere); display: flex; flex-wrap: wrap; gap: calc(var(--u) * 10); }
+#menu .keys span { display: inline-flex; align-items: center; gap: calc(var(--u) * 2.5); }
+#menu .keys kbd { font-size: calc(var(--u) * 5.5); height: calc(var(--u) * 7); border-color: var(--pietra); color: var(--cenere); }
+#menu .tabs { align-items: center; }
+#menu .tabkey { font-size: calc(var(--u) * 5.5); height: calc(var(--u) * 7); min-width: calc(var(--u) * 7); color: var(--cenere); border-color: var(--pietra); }
+#menu .game-opts .range { display: grid; grid-template-columns: calc(var(--u) * 70) calc(var(--u) * 90) calc(var(--u) * 20); align-items: center; gap: calc(var(--u) * 4); font-size: calc(var(--u) * 7); margin-bottom: calc(var(--u) * 2); }
+#menu .game-opts input[type=range] { accent-color: var(--etere); width: 100%; }
+#menu .game-opts output { color: var(--etere); font-weight: 600; text-align: right; }
+#menu .seg .opt[aria-pressed="true"] { border-color: var(--etere); color: var(--etere); background: rgba(63, 240, 216, .08); }
+#menu .seg .opt[aria-pressed="false"] { text-decoration: line-through; text-decoration-thickness: 1px; }
+#ui.hud-off .hud, #ui.hud-off #combo, #ui.hud-off #bossbar, #ui.hud-off #status, #ui.hud-off #place { visibility: hidden; }
+
+/* ---------------- minimap and map */
+#minimap { position: absolute; top: calc(var(--u) * 8); right: calc(var(--u) * 10); width: calc(var(--u) * 96); height: calc(var(--u) * 64);
+  image-rendering: pixelated; background: rgba(20, 15, 34, .72); border: var(--u) solid var(--pietra); cursor: pointer; pointer-events: auto;
+  clip-path: polygon(calc(var(--u) * 5) 0, 100% 0, 100% calc(100% - var(--u) * 5), calc(100% - var(--u) * 5) 100%, 0 100%, 0 calc(var(--u) * 5)); }
+#minimap:hover { border-color: var(--etere); }
+#minimap[hidden], #ui.hud-off #minimap { display: none; }
+#menu.menu-map { display: flex; flex-direction: column; align-items: center; }
+#menu .bigmap { width: calc(var(--u) * 440); height: calc(var(--u) * 216); image-rendering: pixelated; background: rgba(20, 15, 34, .6); border: var(--u) solid var(--pietra); }
+#menu .legend { display: flex; flex-wrap: wrap; gap: calc(var(--u) * 3) calc(var(--u) * 10); margin-top: calc(var(--u) * 4); font-size: calc(var(--u) * 6.5); color: var(--cenere); }
+#menu .legend i { display: inline-block; width: calc(var(--u) * 5); height: calc(var(--u) * 5); margin-right: calc(var(--u) * 2); vertical-align: middle; }

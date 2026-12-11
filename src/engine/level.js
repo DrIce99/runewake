@@ -142,16 +142,53 @@ export class Level {
     // what shows on the floor plane under/behind a raised tile (mostly hidden by its top face)
     return th.void ?? C.notte;
   }
-  bakeLight({ x, y, r, c, k = 0.6 }) {
-    const { lightBuf, pw, ph } = this;
+  /** Does this tile stop light from a lamp standing at ground step `from`? Walls, pillars, and ground two steps higher. */
+  occludes(tx, ty, from) {
+    const k = this.kind(tx, ty);
+    return k === K.WALL || k === K.BLOCK || this.lvl(tx, ty) >= from + 2;
+  }
+  /**
+   * A pool of light with shadows: visibility from the lamp is traced on a 4 px grid (a ray through the tiles
+   * to each cell) and blended between cells, so pillars and walls throw soft-edged, dithered shadows.
+   */
+  bakeLight({ x, y, r, c, k = 0.6, shadows = true }) {
+    const { lightBuf, pw, ph } = this, G = 4;
+    const ltx = Math.floor(x / T), lty = Math.floor(y / T), from = this.lvl(ltx, lty);
+    const n = Math.ceil((2 * r) / G) + 2, gx0 = x - r - G, gy0 = y - r - G;
+    let vis = null;
+    if (shadows) {
+      vis = new Float32Array(n * n);
+      for (let gj = 0; gj < n; gj++)
+        for (let gi = 0; gi < n; gi++) {
+          const cx = gx0 + gi * G, cy = gy0 + gj * G, dx = cx - x, dy = cy - y, d = Math.hypot(dx, dy);
+          const ctx = Math.floor(cx / T), cty = Math.floor(cy / T);
+          let v = 1;
+          const steps = Math.ceil(d / 3);
+          for (let s = 1; s < steps; s++) {
+            const sx = x + (dx * s) / steps, sy = y + (dy * s) / steps, tx = Math.floor(sx / T), ty = Math.floor(sy / T);
+            if ((tx === ltx && ty === lty) || (tx === ctx && ty === cty)) continue; // the lamp's own tile, and the lit tile's own top
+            if (this.occludes(tx, ty, from)) { v = 0; break; }
+          }
+          vis[gj * n + gi] = v;
+        }
+    }
     for (let j = -r; j <= r; j++)
       for (let i = -r; i <= r; i++) {
         const px = Math.floor(x + i), py = Math.floor(y + j);
         if (px < 0 || py < 0 || px >= pw || py >= ph) continue;
         const d = Math.hypot(i, j * 1.35) / r;
         if (d >= 1) continue;
+        let v = 1;
+        if (vis) {
+          // bilinear between the four nearest cells: the penumbra
+          const fx = (px - gx0) / G, fy = (py - gy0) / G, ix = Math.max(0, Math.min(n - 2, Math.floor(fx))), iy = Math.max(0, Math.min(n - 2, Math.floor(fy)));
+          const ax = Math.min(1, Math.max(0, fx - ix)), ay = Math.min(1, Math.max(0, fy - iy));
+          const a = vis[iy * n + ix], b = vis[iy * n + ix + 1], cc = vis[(iy + 1) * n + ix], dd = vis[(iy + 1) * n + ix + 1];
+          v = (a * (1 - ax) + b * ax) * (1 - ay) + (cc * (1 - ax) + dd * ax) * ay;
+          if (v <= 0) continue;
+        }
         // stepped falloff with dither between the steps: pixel-art light pools
-        const f = (1 - d) * (1 - d), q = Math.floor(f * 4 + bayer(px, py)) / 4;
+        const f = (1 - d) * (1 - d) * v, q = Math.floor(f * 4 + bayer(px, py)) / 4;
         if (q <= 0) continue;
         lightBuf[py * pw + px] = addLight(lightBuf[py * pw + px], c, k * q);
       }

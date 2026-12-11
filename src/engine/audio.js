@@ -1,6 +1,8 @@
 // Synthesised sound effects (WebAudio, no samples). Every hit, parry and dodge has its own voice so the ear
 // learns the combat as fast as the eye does.
-let ctx = null, master = null, verb = null, noiseBuf = null;
+let ctx = null, master = null, verb = null, noiseBuf = null, volume = 1;
+/** Master volume 0..1 (from the settings). */
+export function setVolume(v) { volume = Math.max(0, Math.min(1, v)); if (master) master.gain.value = 0.55 * volume; }
 
 function init() {
   if (ctx) return true;
@@ -10,7 +12,7 @@ function init() {
   const comp = ctx.createDynamicsCompressor();
   comp.threshold.value = -14; comp.ratio.value = 4;
   master = ctx.createGain();
-  master.gain.value = 0.55;
+  master.gain.value = 0.55 * volume;
   master.connect(comp).connect(ctx.destination);
   // a small hall: decaying noise impulse
   verb = ctx.createConvolver();

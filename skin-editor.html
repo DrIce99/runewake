@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Runewake: editor della skin</title>
+  <link rel="stylesheet" href="editor.css">
+</head>
+<body>
+  <main class="app">
+    <section class="stage" aria-label="Anteprima">
+      <header class="stage-head">
+        <h1>Skin di <span id="title-name">Wren</span></h1>
+        <p>Scegli un colore per zona: luci e ombre si calcolano da sole. Nessun pixel da disegnare.</p>
+      </header>
+      <div class="viewport"><canvas id="main" width="108" height="81"></canvas></div>
+      <div class="stage-controls">
+        <div class="seg" role="radiogroup" aria-label="Animazione" id="anims"></div>
+        <label class="spin"><input type="checkbox" id="autorot" checked> Gira da sola</label>
+        <input type="range" id="yaw" min="-180" max="180" value="90" aria-label="Rotazione">
+      </div>
+      <div class="turnaround" aria-label="Fronte, profilo e spalle">
+        <figure><canvas class="mini" data-yaw="90" width="48" height="56"></canvas><figcaption>Fronte</figcaption></figure>
+        <figure><canvas class="mini" data-yaw="0" width="48" height="56"></canvas><figcaption>Profilo</figcaption></figure>
+        <figure><canvas class="mini" data-yaw="-90" width="48" height="56"></canvas><figcaption>Spalle</figcaption></figure>
+        <figure><canvas id="face" width="24" height="28"></canvas><figcaption>Volto</figcaption></figure>
+      </div>
+    </section>
+
+    <aside class="panel">
+      <div class="block">
+        <label class="field">Nome<input id="name" maxlength="24" value="Wren"></label>
+        <h2>Punto di partenza</h2>
+        <div class="presets" id="presets"></div>
+        <div class="tools">
+          <button id="random">Palette casuale</button>
+          <label class="field hue">Ruota tutte le tinte<input type="range" id="hue" min="-180" max="180" value="0"></label>
+        </div>
+      </div>
+      <div class="block" id="colors"></div>
+      <div class="block">
+        <h2>Corporatura</h2>
+        <div id="build"></div>
+        <p class="note">Cambia lo spessore, non la lunghezza degli arti: le mosse colpiscono sempre dove devono.</p>
+        <h3>Volto</h3>
+        <div class="seg" role="radiogroup" aria-label="Occhi" id="eyestyle"></div>
+        <label class="slider">Frangia<input type="range" id="fringe" min="0" max="2" step="1"><output></output></label>
+        <div class="checks">
+          <label><input type="checkbox" id="shine"> Riflesso sui capelli</label>
+          <label><input type="checkbox" id="blush"> Guance rosate</label>
+          <label><input type="checkbox" id="mouth"> Bocca</label>
+        </div>
+      </div>
+      <div class="block">
+        <h2>Accessori</h2>
+        <label class="slider">Sciarpa<input type="range" id="part-scarf" min="0" max="12"><output></output></label>
+        <label class="slider">Coda di cavallo<input type="range" id="part-hair" min="0" max="10"><output></output></label>
+        <label class="slider">Falde del cappotto<input type="range" id="part-tails" min="0" max="9"><output></output></label>
+        <p class="note">A zero l'elemento sparisce. La lunghezza cambia anche il ritmo con cui ondeggia al vento.</p>
+      </div>
+      <footer class="actions">
+        <button class="primary" id="apply">Applica al gioco</button>
+        <button id="export">Esporta .json</button>
+        <label class="button">Importa .json<input type="file" id="import" accept=".json,application/json" hidden></label>
+        <p id="status" role="status"></p>
+      </footer>
+    </aside>
+  </main>
+  <input type="color" id="tone-picker" hidden>
+  <script type="module" src="src/editor/editor.js"></script>
+</body>
+</html>

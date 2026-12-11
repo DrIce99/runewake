@@ -1,7 +1,7 @@
 // Runewake: boot, the loop, scene changes and the save.
 import { Renderer, W, H } from "./engine/renderer.js";
 import { Input, DEFAULT_BINDINGS } from "./engine/input.js";
-import { unlockAudio, sfx } from "./engine/audio.js";
+import { unlockAudio, sfx, setVolume } from "./engine/audio.js";
 import { World } from "./game/world.js";
 import { Player } from "./game/player.js";
 import { buildHome, buildCity, buildArena, buildDungeon } from "./game/scenes.js";
@@ -10,6 +10,7 @@ import { DEFAULT_LOADOUT, MOVES, SKILLS, ULTS, MAX_LEVEL, xpFor, statsFor } from
 import { actorFromPose } from "./game/world.js";
 import * as levelUpFx from "../vendor/pixelfx/fx/ui/level-up.js";
 import { RAMPS } from "./palette.js";
+import { SKIN_KEY, loadSkin, saveSkin, normalizeSkin, DEFAULT_SKIN } from "./game/skin.js";
 import { UI } from "./ui.js";
 
 const SAVE_KEY = "runewake-save-v1";
@@ -32,6 +33,12 @@ class Game {
     this.trans = null;
     this.fit();
     addEventListener("resize", () => this.fit());
+    // the skin editor, open in another tab, saved a new look: wear it now
+    addEventListener("storage", (e) => { if (e.key === SKIN_KEY) this.world?.player?.applySkin(loadSkin()); });
+    // pause by itself when the window loses focus (alt-tab, another tab), if the setting allows it
+    const away = () => { if (this.settings.autoPause && this.state === "play" && !this.ui.menuOpen && !this.ui.dialogQ && !this.trans) this.ui.pause(); };
+    addEventListener("blur", away);
+    document.addEventListener("visibilitychange", () => { if (document.hidden) away(); });
     const unlock = () => unlockAudio();
     addEventListener("pointerdown", unlock);
     addEventListener("keydown", unlock);
@@ -45,6 +52,12 @@ class Game {
 
   load() {
     try { return { ...fresh(), ...JSON.parse(localStorage.getItem(SAVE_KEY) ?? "{}") }; } catch { return fresh(); }
+  }
+  /** Wear a skin (null: back to Wren as designed) and remember it. */
+  setSkin(spec) {
+    const skin = normalizeSkin(spec ?? structuredClone(DEFAULT_SKIN));
+    saveSkin(skin);
+    this.world?.player?.applySkin(skin);
   }
   get stats() { return statsFor(this.save.level); }
   /** Experience from a kill; levels up as many times as it covers. */
@@ -73,15 +86,52 @@ class Game {
     w.spawnFx(levelUpFx, { x: p.x, y: p.y, palette: RAMPS.aether, actor: actorFromPose(p.finalPose(), p.skin), seed: L }, p.y + 2, { follow: () => [p.x, p.y], dy: 2, real: true });
   }
   loadSettings() {
-    const def = { aim: "mouse", bindings: structuredClone(DEFAULT_BINDINGS) };
+    const def = { aim: "mouse", bindings: structuredClone(DEFAULT_BINDINGS), volume: 0.8, shake: 1, numbers: true, autoPause: true, shadows: true };
+    const num = (v, d, lo, hi) => (Number.isFinite(Number(v)) && v !== null && v !== "" ? Math.max(lo, Math.min(hi, Number(v))) : d);
+    let st = def;
     try {
       const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}");
-      return { aim: s.aim === "move" ? "move" : "mouse", bindings: { ...def.bindings, ...(s.bindings ?? {}) } };
-    } catch { return def; }
+      const bindings = { ...def.bindings, ...(s.bindings ?? {}) };
+      // a shortcut added in an update keeps its default key only if nothing else already uses it
+      for (const [a, codes] of Object.entries(def.bindings))
+        if (!s.bindings?.[a]) bindings[a] = codes.map((c) => (c && Object.entries(s.bindings ?? {}).some(([b, cs]) => b !== a && cs?.includes(c)) ? null : c));
+      st = {
+        aim: s.aim === "move" ? "move" : "mouse", bindings,
+        volume: num(s.volume, def.volume, 0, 1), shake: num(s.shake, def.shake, 0, 1.5),
+        numbers: s.numbers !== false, autoPause: s.autoPause !== false, shadows: s.shadows !== false,
+      };
+    } catch {}
+    setVolume(st.volume);
+    return st;
   }
   saveSettings() {
     this.input.bindings = this.settings.bindings;
+    setVolume(this.settings.volume);
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings)); } catch {}
+  }
+  /** Toggle the browser's full screen on the whole stage (the scaling follows the resize). */
+  toggleFullscreen() {
+    const d = document;
+    if (d.fullscreenElement) d.exitFullscreen?.();
+    else d.documentElement.requestFullscreen?.().catch(() => this.ui.callout("Schermo intero non disponibile", "hex"));
+  }
+  /** Save the game view as a PNG, scaled up 4x with hard pixels (the interface is DOM, so it isn't in the picture). */
+  screenshot() {
+    const k = 4, c = document.createElement("canvas");
+    c.width = this.canvas.width * k; c.height = this.canvas.height * k;
+    const g = c.getContext("2d");
+    g.imageSmoothingEnabled = false;
+    g.drawImage(this.canvas, 0, 0, c.width, c.height);
+    const d = new Date(), p2 = (n) => String(n).padStart(2, "0");
+    const name = `runewake-${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.png`;
+    c.toBlob((blob) => {
+      if (!blob) return;
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = name; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    });
+    sfx("ui");
+    this.ui.callout("Foto salvata", "etere");
   }
   persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.save)); } catch {} }
   addShards(n) { this.save.shards += n; this.persist(); }

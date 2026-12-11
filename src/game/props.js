@@ -63,7 +63,7 @@ export function townsperson(x, y, id, name, extra = {}) {
   const track = [[0, base], [0.9, { ...base, crouch: 1, fy: -15, by: -15 }], [1.8, base]];
   let face = Math.PI / 2;
   return {
-    x, y, solid: true, r: 6, name,
+    x, y, solid: true, r: 6, name, caster: true,
     update(dt, w) {
       const p = w.player;
       const want = p && Math.hypot(p.x - x, p.y - y) < 70 ? Math.atan2(p.y - y, p.x - x) : Math.PI / 2;

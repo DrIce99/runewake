@@ -58,7 +58,7 @@ const REGION = { 1: "coat", 2: "belt", 3: "coat", 4: "skin", 5: "hair", 6: "skin
 export function makeOutfit(o) {
   const regions = Object.fromEntries(Object.entries(o.regions).map(([k, v]) => [k, v.map(N)]));
   const steel = makeSkin({ body: { k: o.ink, m: o.mark }, steel: o.steel, glow: o.glow, glowSteel: o.glowSteel, glowMark: 1 });
-  return { outfit: true, regions, ink: N(o.ink), mark: N(o.mark), eyes: N(o.eyes), glow: N(o.glow), eyeGlow: o.eyeGlow ? N(o.eyeGlow) : null, glowRegions: o.glowRegions ?? ["bracer"], map: steel.map, light: steel.light };
+  return { outfit: true, regions, ink: N(o.ink), mark: N(o.mark), eyes: N(o.eyes), glow: N(o.glow), eyeGlow: o.eyeGlow ? N(o.eyeGlow) : null, glowRegions: o.glowRegions ?? ["bracer"], face: o.face ?? null, map: steel.map, light: steel.light };
 }
 
 export const WREN = makeOutfit({
@@ -81,17 +81,70 @@ export const WREN = makeOutfit({
 /** Where the eyes go on a posed face: two on the row under the brow when she faces us, one in profile. */
 function eyesOf(r) {
   if (r._eyes) return r._eyes;
-  let fy0 = 1e9;
-  for (let i = 0; i < r.n; i++) if (r.part[i] === 6 && !r.ink[i]) fy0 = Math.min(fy0, r.ys[i]);
-  const row = [];
-  for (let i = 0; i < r.n; i++) if (r.part[i] === 6 && !r.ink[i] && r.ys[i] === fy0 + 2) row.push(r.xs[i]);
-  row.sort((a, b) => a - b);
+  let fy0 = 1e9, hy0 = 1e9;
+  for (let i = 0; i < r.n; i++) {
+    if (r.part[i] === 6 && !r.ink[i]) fy0 = Math.min(fy0, r.ys[i]);
+    if (r.part[i] === 5 && !r.ink[i]) hy0 = Math.min(hy0, r.ys[i]);
+  }
+  const rows = new Map();
+  for (let i = 0; i < r.n; i++) if (r.part[i] === 6 && !r.ink[i]) { const y = r.ys[i]; if (!rows.has(y)) rows.set(y, []); rows.get(y).push(r.xs[i]); }
+  for (const v of rows.values()) v.sort((a, b) => a - b);
+  const row = rows.get(fy0 + 2) ?? [];
   let eyes = [];
   if (row.length >= 5) eyes = [row[Math.floor(row.length * 0.25)], row[Math.ceil(row.length * 0.7)]];
   else if (row.length >= 3) eyes = [row[row.length - 2]];
-  r._eyes = { y: fy0 + 2, xs: eyes, top: fy0 };
+  r._eyes = { y: fy0 + 2, xs: eyes, top: fy0, headTop: hy0, rows, row };
   return r._eyes;
 }
+
+/**
+ * The face drawn over the face part, as a map "x,y" -> what goes there: fringe rows, eyes (dot, anime, narrow),
+ * lashes, glint, blush, mouth. Cached per posed figure and face style.
+ */
+const FACE_DEFAULT = { eyes: "dot", fringe: 1, blush: false, mouth: false, shine: false }; // townsfolk and enemies: as before
+function faceOf(r, f) {
+  const key = f.eyes + f.fringe + (f.blush ? "b" : "") + (f.mouth ? "m" : "");
+  r._face ??= new Map();
+  let m = r._face.get(key);
+  if (m) return m;
+  m = new Map();
+  const ey = eyesOf(r), has = (x, y) => ey.rows.get(y)?.includes(x);
+  for (let k = 0; k < f.fringe; k++) for (const x of ey.rows.get(ey.top + k) ?? []) m.set(x + "," + (ey.top + k), "hair");
+  const y = ey.y, xs = ey.xs, row = ey.row;
+  // two eyes can be two pixels wide only if there's a gap of skin left between them
+  const wide = f.eyes === "anime" && xs.length === 2 && xs[1] - xs[0] >= 4;
+  xs.forEach((x, n) => {
+    const out = xs.length === 2 ? (n === 0 ? -1 : 1) : 1; // which way is the outer corner
+    if (f.eyes === "dot") { m.set(x + "," + y, "iris"); return; }
+    if (f.eyes === "narrow") { m.set(x + "," + y, "iris"); if (has(x + out, y)) m.set(x + out + "," + y, "lash"); return; }
+    // anime: a lash line on top, a tall iris that darkens at the bottom, a glint on the inner corner
+    const px = wide ? [x, x - out] : [x];
+    for (const X of px) {
+      if (has(X, y - 1) || f.fringe >= 2) m.set(X + "," + (y - 1), "lash");
+      m.set(X + "," + y, "iris");
+      if (has(X, y + 1)) m.set(X + "," + (y + 1), "irisD");
+    }
+    if (has(x + out, y - 1)) m.set(x + out + "," + (y - 1), "lash"); // the flick at the outer corner
+    if (wide) m.set(x - out + "," + y, "glint");
+    else if (f.fringe < 2) m.set(x + "," + (y - 1), "lash");
+  });
+  if (f.blush && xs.length)
+    for (const x of xs.length === 2 ? [xs[0] - 1, xs[1] + 1] : [xs[0] + 1]) {
+      const by = has(x, y + 1) && !m.has(x + "," + (y + 1)) ? y + 1 : y + 2;
+      if (has(x, by) && !m.has(x + "," + by)) m.set(x + "," + by, "blush");
+    }
+  if (f.mouth && row.length) {
+    const mx = xs.length === 2 ? Math.round((xs[0] + xs[1]) / 2) : xs.length ? xs[0] - 1 : row[row.length >> 1];
+    const my = y + (has(mx, y + 3) ? 3 : 2);
+    if (has(mx, my)) m.set(mx + "," + my, "mouth");
+  }
+  r._face.set(key, m);
+  return m;
+}
+const mixN = (a, b, k) => {
+  const ch = (s) => [(s >> 16) & 255, (s >> 8) & 255, s & 255], A = ch(a), B = ch(b);
+  return (Math.round(A[0] + (B[0] - A[0]) * k) << 16) | (Math.round(A[1] + (B[1] - A[1]) * k) << 8) | Math.round(A[2] + (B[2] - A[2]) * k);
+};
 
 /** The colour (and glow) of one posed pixel in an outfit. */
 export function outfitPixel(r, i, o) {
@@ -100,11 +153,20 @@ export function outfitPixel(r, i, o) {
   if (tone === 9 || part >= 23) { const raw = r.color[i] >>> 0, c = o.map.get(raw) ?? raw; return [c, o.light.get(c) ?? null]; }
   if (tone === 7) return [o.mark, [o.glow, 0.9]];
   let reg = REGION[part] ?? "coat";
-  if (part === 6 && r.ys[i] === ey.top) reg = "hair"; // a fringe over the brow
+  const face = o.face ?? FACE_DEFAULT;
+  const feat = part === 6 ? faceOf(r, face).get(r.xs[i] + "," + r.ys[i]) : null;
+  if (feat === "hair") reg = "hair";
   const ramp = o.regions[reg];
   let c = tone === 8 ? ramp[3] : ramp[Math.min(3, tone)], l = null;
   if (o.glowRegions?.includes(reg) && tone < 2) l = [o.glow, 0.25];
-  if (part === 6 && r.ys[i] === ey.y && ey.xs.includes(r.xs[i])) { c = o.eyes; l = [o.eyeGlow ?? o.glow, 0.7]; }
+  // anime shine: a band of light across the hair, two rows under the top of the head
+  if (reg === "hair" && part === 5 && face.shine && tone <= 1 && r.ys[i] === ey.headTop + 2) c = mixN(ramp[0], WHITE, 0.45);
+  if (feat === "iris") { c = o.eyes; l = [o.eyeGlow ?? o.glow, 0.7]; }
+  else if (feat === "irisD") { c = mixN(o.eyes, o.ink, 0.5); l = [o.eyeGlow ?? o.glow, 0.3]; }
+  else if (feat === "lash") c = o.ink;
+  else if (feat === "glint") c = WHITE;
+  else if (feat === "blush") c = mixN(c, 0xff6f8f, 0.45);
+  else if (feat === "mouth") c = mixN(ramp[2], o.ink, 0.25);
   return [c, l];
 }
 
@@ -181,15 +243,28 @@ export { addLight };
 export class Chain {
   constructor(n, seg, { gravity = 26, drag = 0.86, width = 1, colors, glow = null, glowFrom = 99 } = {}) {
     Object.assign(this, { n, seg, gravity, drag, width, colors, glow, glowFrom, pts: null });
+    // its own wind: a random phase, and a sway that slows as the chain gets longer (like a pendulum, ~1/sqrt(length)),
+    // with a slight random detune, so scarf, ponytail and coat tails never swing in step
+    const L = Math.max(4, n * seg);
+    this.freq = 3.4 * Math.sqrt(14 / L) * (0.88 + Math.random() * 0.24);
+    this.phase = Math.random() * Math.PI * 2;
+    this.phase2 = Math.random() * Math.PI * 2;
   }
-  step(ax, ay, windX, floorY) {
+  /** The gust on this chain at time t, -1..1: two detuned sines, so the pattern doesn't loop visibly. */
+  gust(t, i = 0) {
+    const a = this.freq * t + this.phase - i * 0.45;
+    return Math.sin(a) * 0.75 + Math.sin(a * 1.73 + this.phase2) * 0.25;
+  }
+  /** Move the chain: anchored at (ax, ay), pushed by a steady wind plus, if t is given, its own gust of strength gustK. */
+  step(ax, ay, windX, floorY, t = null, gustK = 0) {
     if (!this.pts) this.pts = Array.from({ length: this.n }, (_, i) => ({ x: ax, y: ay + i * this.seg, px: ax, py: ay + i * this.seg }));
     const s = this.pts, dt = 1 / 60;
     s[0].x = ax; s[0].y = ay;
     for (let i = 1; i < s.length; i++) {
       const p = s[i], vx = (p.x - p.px) * this.drag, vy = (p.y - p.py) * this.drag;
       p.px = p.x; p.py = p.y;
-      p.x += vx + windX * dt * 2;
+      // the gust travels down the chain: the tip answers a little after the root
+      p.x += vx + (windX + (t === null ? 0 : gustK * this.gust(t, i))) * dt * 2;
       p.y += vy + this.gravity * dt * dt * 60;
     }
     for (let it = 0; it < 3; it++)

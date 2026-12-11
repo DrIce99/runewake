@@ -3,6 +3,7 @@ import { FRAGMENTS } from "./game/story.js";
 import { sfx } from "./engine/audio.js";
 import { ACTIONS, DEFAULT_BINDINGS, codeLabel } from "./engine/input.js";
 import { MOVES, SKILLS, ULTS, MAX_LEVEL, xpFor } from "./game/moves.js";
+import { drawMap, explored } from "./minimap.js";
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
@@ -20,6 +21,8 @@ export class UI {
       if (game.input.capturing) return;
       const advanceKey = k === " " || k === "enter" || game.input.codes("interact").includes(e.code) || game.input.codes("parry").includes(e.code);
       if (this.dialogQ && advanceKey) { e.preventDefault(); this.advance(); }
+      else if (this.dialogQ && k === "escape") { e.preventDefault(); this.skipDialog(); }
+      else if (k !== "escape") { if (!e.repeat) this.shortcut(e); }
       else if (k === "escape") {
         if (!this.menuOpen) { if (game.world && !this.dialogQ) this.pause(); }
         else if (this.menuBack) { const b = this.menuBack; b(); }
@@ -27,6 +30,11 @@ export class UI {
       }
     });
     $("#dialog").addEventListener("click", () => this.advance());
+    this.mini = $("#minimap");
+    this.miniCtx = this.mini.getContext("2d");
+    this.miniImg = this.miniCtx.createImageData(this.mini.width, this.mini.height);
+    this.mini.hidden = true;
+    this.mini.addEventListener("click", () => { if (game.state === "play" && !this.menuOpen && !this.dialogQ) { sfx("ui"); this.map(); } });
   }
 
   // ------------------------------------------------------------ HUD
@@ -48,6 +56,45 @@ export class UI {
     $("#lvl").textContent = sv.level;
     $("#xp i").style.width = (sv.level >= MAX_LEVEL ? 100 : (sv.xp / xpFor(sv.level)) * 100) + "%";
     this.root.classList.toggle("in-combat", !!scene.combat);
+    this.minimap();
+  }
+  /** The minimap: 2 px per tile around Wren, refreshed ten times a second. */
+  minimap() {
+    const w = this.game.world, now = performance.now();
+    this.mini.hidden = !w || this.game.state !== "play";
+    if (this.mini.hidden || now - (this.miniAt ?? 0) < 100) return;
+    this.miniAt = now;
+    const p = w.player;
+    drawMap(this.miniImg, w, p.x / 16, p.y / 16, 2);
+    this.miniCtx.putImageData(this.miniImg, 0, 0);
+  }
+  /** The whole level, fitted to the screen, with what's still unexplored left dark. */
+  map() {
+    const w = this.game.world, L = w.level, CW = 440, CH = 216;
+    // frame what has been explored (with a margin), as large as it fits: the map zooms out as you explore
+    let bx0 = L.w, by0 = L.h, bx1 = 0, by1 = 0;
+    for (let ty = 0; ty < L.h; ty++) for (let tx = 0; tx < L.w; tx++) if (L.seen?.[ty * L.w + tx]) { bx0 = Math.min(bx0, tx); by0 = Math.min(by0, ty); bx1 = Math.max(bx1, tx); by1 = Math.max(by1, ty); }
+    if (bx1 < bx0) { bx0 = 0; by0 = 0; bx1 = L.w - 1; by1 = L.h - 1; }
+    const bw = bx1 - bx0 + 9, bh = by1 - by0 + 9;
+    const s = Math.max(1, Math.min(8, Math.floor(Math.min(CW / bw, CH / bh))));
+    const mcx = (bx0 + bx1 + 1) / 2, mcy = (by0 + by1 + 1) / 2;
+    const pct = Math.round(explored(L) * 100), sc = w.scene;
+    const rooms = sc.rooms ? `Sale liberate: ${sc.rooms.filter((r) => r.state === "cleared").length} di ${sc.rooms.length}.` : "";
+    this.openMenu("map", `
+      <h3>${sc.title}${sc.subtitle ? ` <small>${sc.subtitle}</small>` : ""}</h3>
+      <p class="sub">Esplorato: ${pct}%. ${rooms}</p>
+      <canvas class="bigmap" width="${CW}" height="${CH}"></canvas>
+      <div class="legend">
+        <span><i style="background:#3ff0d8"></i>Wren</span><span><i style="background:#ff3d7f"></i>Hexborn in vista</span>
+        <span><i style="background:#9ffbee"></i>Uscite e scale</span><span><i style="background:#f2b63d"></i>Persone e luoghi</span>
+        ${sc.rooms ? `<span><i style="background:#4a1f3d"></i>Sale ancora da liberare</span>` : ""}<span><i style="background:#8c86ad"></i>Muri</span>
+      </div>
+      <nav class="row"><button data-a="back">Chiudi ${this.kbd("map")}</button></nav>`, (m) => {
+      const cv = m.querySelector(".bigmap"), ctx = cv.getContext("2d"), img = ctx.createImageData(CW, CH);
+      drawMap(img, w, mcx, mcy, s, { full: true });
+      ctx.putImageData(img, 0, 0);
+      m.querySelector("[data-a=back]").onclick = () => { sfx("ui"); this.closeMenu(); };
+    });
   }
   keyLabels() {
     const b = this.game.settings.bindings, sig = JSON.stringify(b);
@@ -142,6 +189,61 @@ export class UI {
     this.game.input.endFrame();
     done?.();
   }
+  /** Esc in a dialogue: jump to its end (the story it unlocked stays in the Archive). */
+  skipDialog() {
+    if (!this.dialogQ) return;
+    this.typing = null; clearInterval(this.typeTimer);
+    this.dialogQ.lines = this.dialogQ.lines.slice(-1);
+    this.advance();
+  }
+
+  // ------------------------------------------------------------ shortcuts
+  /** The label of an action's first key, for hints. */
+  key(a) { return codeLabel(this.game.settings.bindings[a]?.find(Boolean)); }
+  kbd(a) { const c = this.game.settings.bindings[a]?.find(Boolean); return c ? `<kbd>${codeLabel(c)}</kbd>` : ""; }
+  /** Menu and quality-of-life keys. Each menu key opens its menu from anywhere in play, and closes it if it's open. */
+  shortcut(e) {
+    const g = this.game, is = (a) => g.input.codes(a).includes(e.code), kind = this.menuKind, open = this.menuOpen;
+    const stop = () => { e.preventDefault(); e.stopPropagation(); };
+    if (is("fullscreen")) { stop(); return g.toggleFullscreen(); }
+    if (is("screenshot")) { stop(); return g.screenshot(); }
+    if (this.dialogQ || g.trans) return;
+    // keys inside the equipment screen: Q/E (or arrows) change tab, 1-4 pick a combo slot
+    if (open && kind === "forge" && this.forgeArgs) {
+      const tabs = ["combo", "skill", "ult"], i = tabs.indexOf(this.forgeTab);
+      const step = e.code === "KeyQ" || e.code === "ArrowLeft" ? -1 : e.code === "KeyE" || e.code === "ArrowRight" ? 1 : 0;
+      if (step) { stop(); this.forgeTab = tabs[(i + step + 3) % 3]; sfx("ui"); return this.forge(...this.forgeArgs); }
+      const n = /^Digit([1-4])$/.exec(e.code)?.[1];
+      if (n && this.forgeTab === "combo") {
+        stop();
+        const lo = g.save.loadout, want = Number(n) - 1, firstEmpty = lo.combo.findIndex((id) => !MOVES[id]);
+        this.forgeSlot = firstEmpty !== -1 && want > firstEmpty ? firstEmpty : want;
+        sfx("ui"); return this.forge(...this.forgeArgs);
+      }
+    }
+    if (kind === "results") return;
+    // the title screen only has settings
+    if (g.state !== "play") {
+      if (is("settings")) {
+        stop();
+        if (kind === "title") { sfx("ui"); this.settings(() => this.title(g.save.started)); }
+        else if (kind === "title-settings") { sfx("ui"); this.title(g.save.started); }
+      }
+      return;
+    }
+    if (is("hud")) { stop(); const off = this.root.classList.toggle("hud-off"); return this.callout(off ? `Interfaccia nascosta: ${this.key("hud")} per riaverla` : "Interfaccia visibile", "etere"); }
+    const toggle = (want, openIt) => {
+      stop();
+      if (open && kind === want) { sfx("ui"); return this.closeMenu(); }
+      if (open) this.menuOpen = false; // switch straight from one menu to another
+      sfx("ui"); openIt();
+    };
+    if (is("pause")) return toggle("pause", () => this.pause());
+    if (is("map")) return toggle("map", () => this.map());
+    if (is("gear")) return toggle("forge", () => { this.menuKind = "play"; this.forge(false, null); });
+    if (is("settings")) return toggle("settings", () => { this.menuKind = "play"; this.settings(() => this.closeMenu()); });
+    if (is("archive")) return toggle("archive", () => this.archive(null));
+  }
 
   // ------------------------------------------------------------ menus
   openMenu(kind, html, wire, back = null) {
@@ -182,11 +284,13 @@ export class UI {
   }
   settings(back) {
     const st = this.game.settings, B = st.bindings;
-    const rows = ACTIONS.map(([id, label]) => `
+    const row = ([id, label]) => `
       <div class="bind"><span>${label}</span>
         <button class="slot" data-b="${id}" data-i="0">${codeLabel(B[id][0])}</button>
         <button class="slot" data-b="${id}" data-i="1">${codeLabel(B[id][1])}</button>
-      </div>`).join("");
+      </div>`;
+    const rows = ACTIONS.filter((a) => !a[2]).map(row).join(""), menuRows = ACTIONS.filter((a) => a[2] === "menu").map(row).join("");
+    const pct = (v) => Math.round(v * 100) + "%";
     this.openMenu(this.menuKind === "title" ? "title-settings" : "settings", `
       <h3>Comandi e impostazioni</h3>
       <section class="aim">
@@ -203,14 +307,48 @@ export class UI {
         <h4>Tasti</h4>
         <p class="hint">Clicca uno spazio e premi un tasto o un pulsante del mouse. Canc lo svuota, Esc annulla.</p>
         <div class="binds">${rows}</div>
+        <h4>Scorciatoie</h4>
+        <p class="hint">Aprono e chiudono i menu da qualsiasi punto. Esc mette sempre in pausa e torna indietro; in un dialogo lo salta.</p>
+        <div class="binds">${menuRows}</div>
+      </section>
+      <section class="game-opts">
+        <h4>Gioco</h4>
+        <label class="range">Volume<input type="range" data-set="volume" min="0" max="1" step="0.05" value="${st.volume}"><output>${pct(st.volume)}</output></label>
+        <label class="range">Scossoni dello schermo<input type="range" data-set="shake" min="0" max="1.5" step="0.1" value="${st.shake}"><output>${pct(st.shake)}</output></label>
+        <div class="seg">
+          <button class="opt" data-flag="numbers" aria-pressed="${st.numbers}">Numeri del danno</button>
+          <button class="opt" data-flag="autoPause" aria-pressed="${st.autoPause}">Pausa se cambi finestra</button>
+          <button class="opt" data-flag="shadows" aria-pressed="${st.shadows}">Ombre dinamiche</button>
+        </div>
+      </section>
+      <section>
+        <h4>Aspetto</h4>
+        <p class="hint">Personalizza colori, corporatura, volto e accessori di Wren nell'editor della skin. Se l'editor è aperto in un'altra scheda dello stesso indirizzo, Applica aggiorna il gioco subito; altrimenti esporta il file e importalo qui.</p>
+        <nav class="row"><button data-a="editor">Apri l'editor della skin</button><button data-a="skin-import">Importa skin (.json)</button><button data-a="skin-reset">Ripristina Wren</button></nav>
       </section>
       <p class="rule"><b class="gold">Oro</b> puoi parare. <b class="hex">Magenta</b> devi schivare. Schiva all'ultimo per rallentare il tempo, poi attacca subito per il contrattacco. Senza direzione, la schivata è un passo indietro. Tieni premuta la schivata per correre: la corsa finisce quando ti fermi o con la schivata successiva.</p>
       <nav class="row"><button data-a="back">Indietro</button><button data-a="reset">Ripristina i predefiniti</button></nav>`, (m) => {
-      const again = () => { this.menuKind = this.menuKind === "title-settings" ? "title" : "pause"; this.settings(back); };
+      const again = () => { this.menuKind = this.menuKind === "title-settings" ? "title" : "play"; this.settings(back); };
       m.querySelectorAll("[data-aim]").forEach((b) => (b.onclick = () => { st.aim = b.dataset.aim; this.game.saveSettings(); sfx("confirm"); again(); }));
       m.querySelectorAll(".slot").forEach((b) => (b.onclick = () => this.capture(b, again)));
+      m.querySelectorAll("[data-set]").forEach((r) => {
+        r.oninput = () => { st[r.dataset.set] = Number(r.value); r.nextElementSibling.value = pct(st[r.dataset.set]); if (r.dataset.set === "volume") this.game.saveSettings(); };
+        r.onchange = () => { this.game.saveSettings(); sfx("confirm"); if (r.dataset.set === "shake") this.game.world?.shake(4); };
+      });
+      m.querySelectorAll("[data-flag]").forEach((b) => (b.onclick = () => { st[b.dataset.flag] = !st[b.dataset.flag]; b.setAttribute("aria-pressed", st[b.dataset.flag]); this.game.saveSettings(); sfx("confirm"); }));
       m.querySelector("[data-a=reset]").onclick = () => { st.bindings = structuredClone(DEFAULT_BINDINGS); this.game.saveSettings(); sfx("confirm"); again(); };
       m.querySelector("[data-a=back]").onclick = () => { sfx("ui"); back(); };
+      m.querySelector("[data-a=editor]").onclick = () => { sfx("ui"); window.open("skin-editor.html", "_blank"); };
+      m.querySelector("[data-a=skin-reset]").onclick = () => { this.game.setSkin(null); sfx("confirm"); this.callout("Aspetto ripristinato", "etere"); };
+      m.querySelector("[data-a=skin-import]").onclick = () => {
+        const inp = document.createElement("input");
+        inp.type = "file"; inp.accept = ".json,application/json";
+        inp.onchange = async () => {
+          try { this.game.setSkin(JSON.parse(await inp.files[0].text())); sfx("confirm"); this.callout("Skin importata", "etere"); }
+          catch { this.callout("File non valido", "hex"); }
+        };
+        inp.click();
+      };
     }, () => { sfx("ui"); back(); });
   }
   /** Listen for the next key or mouse button and bind it to one slot; a code bound elsewhere moves here. */
@@ -255,12 +393,13 @@ export class UI {
     this.openMenu("pause", `
       <h3>Pausa</h3>
       <nav>
-        <button data-a="resume">Riprendi</button>
-        <button data-a="forge">Equipaggiamento</button>
-        <button data-a="settings">Comandi e impostazioni</button>
-        <button data-a="archive">Archivio dei frammenti</button>
+        <button data-a="resume">Riprendi <kbd>Esc</kbd></button>
+        <button data-a="forge">Equipaggiamento ${this.kbd("gear")}</button>
+        <button data-a="settings">Comandi e impostazioni ${this.kbd("settings")}</button>
+        <button data-a="archive">Archivio dei frammenti ${this.kbd("archive")}</button>
         ${inRun ? `<button data-a="leave">Abbandona e torna in città</button>` : ""}
-      </nav>`, (m) => {
+      </nav>
+      <p class="keys"><span>${this.kbd("map")} mappa</span><span>${this.kbd("hud")} interfaccia</span><span>${this.kbd("fullscreen")} schermo intero</span><span>${this.kbd("screenshot")} foto</span></p>`, (m) => {
       m.querySelector("[data-a=resume]").onclick = () => { sfx("ui"); this.closeMenu(); };
       m.querySelector("[data-a=settings]").onclick = () => { sfx("ui"); this.settings(() => this.pause2()); };
       m.querySelector("[data-a=archive]").onclick = () => this.archive(() => this.pause2());
@@ -294,6 +433,7 @@ export class UI {
     const g = this.game, sv = g.save, L = sv.level, lo = sv.loadout;
     this.forgeTab ??= "combo";
     this.forgeSlot ??= 0;
+    this.forgeArgs = [atForge, back];
     const tab = this.forgeTab, again = () => this.forge(atForge, back);
     const need = L >= MAX_LEVEL ? "livello massimo" : `${sv.xp} su ${xpFor(L)} esperienza`;
     let body = "";
@@ -308,7 +448,7 @@ export class UI {
         const btn = locked ? `<button class="act" disabled>Dal livello ${m.unlock}</button>` : here ? `<button class="act" disabled>Nello slot ${this.forgeSlot + 1}</button>` : `<button class="act equip" data-move="${id}">Metti nello slot ${this.forgeSlot + 1}</button>`;
         return `<div class="entry ${locked ? "locked" : ""} ${here ? "on" : ""}"><h5>${m.name} <span class="meta">${hits}</span></h5>${btn}<p>${m.desc}</p></div>`;
       }).join("");
-      body = `<p class="hint">Scegli uno slot, poi la mossa. La combo si ferma al primo slot vuoto; l'ultimo colpo chiude la sequenza.</p>
+      body = `<p class="hint">Scegli uno slot (anche coi tasti 1-4), poi la mossa. La combo si ferma al primo slot vuoto; l'ultimo colpo chiude la sequenza.</p>
         <div class="slots">${slots}</div>
         ${this.forgeSlot > 0 && lo.combo[this.forgeSlot] ? `<p><button class="act" data-clear="1">Svuota lo slot ${this.forgeSlot + 1}</button></p>` : ""}
         <div class="catalog">${entries}</div>`;
@@ -330,10 +470,10 @@ export class UI {
     this.openMenu("forge", `
       <h3>${atForge ? "Forgia" : "Equipaggiamento"}</h3>
       <p class="sub">Livello ${L}, ${need}. Frammenti: ${sv.shards}.</p>
-      <div class="tabs" role="tablist">
+      <div class="tabs" role="tablist"><kbd class="tabkey">Q</kbd>
         <button class="tab" role="tab" data-tab="combo" aria-selected="${tab === "combo"}">Combo</button>
         <button class="tab" role="tab" data-tab="skill" aria-selected="${tab === "skill"}">Abilità</button>
-        <button class="tab" role="tab" data-tab="ult" aria-selected="${tab === "ult"}">Suprema</button>
+        <button class="tab" role="tab" data-tab="ult" aria-selected="${tab === "ult"}">Suprema</button><kbd class="tabkey">E</kbd>
       </div>
       ${body}
       <nav class="row"><button data-a="back">Chiudi</button></nav>`, (m) => {

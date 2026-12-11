@@ -1,20 +1,23 @@
 // Wren: the player. Every state blends into the next over a few held drawings, so a combo reads as one
 // continuous movement: wind-up, snap, follow-through, and a recovery you can always cancel with a dash.
-import { poseAt, lerpPose, skeleton } from "../../vendor/pixelfx/core/index.js";
+import { poseAt, lerpPose, skeleton, registerBody } from "../../vendor/pixelfx/core/index.js";
 import * as parryFx from "../../vendor/pixelfx/fx/impacts/parry.js";
 import * as hitSpark from "../../vendor/pixelfx/fx/impacts/hit-spark.js";
 import * as critHit from "../../vendor/pixelfx/fx/impacts/crit-hit.js";
 import * as groundSlam from "../../vendor/pixelfx/fx/impacts/ground-slam.js";
 import { MOVES, DASH_ATTACK, COUNTER } from "./moves.js";
 import { castSkill, castUlt } from "./abilities.js";
+import { loadSkin, outfitFromSkin, chainColors } from "./skin.js";
 import * as P from "./poses.js";
+
+// the sprint (dodge held): twice the old 168 px/s, so crossing the big dungeon floors stays a rush, not a walk
+const SPRINT_SPEED = 336, SPRINT_STRIDE = 1.75;
 import { drawBody, drawGhost, SKINS, WREN, Chain } from "./body.js";
 import { FXPAL } from "./world.js";
 import { C, R, RAMPS } from "../palette.js";
 import { sfx } from "../engine/audio.js";
 import { W, H } from "../engine/renderer.js";
 
-const SKIN = WREN;
 const PARRY_WINDOW = 0.2, PERFECT_DODGE = 0.24, IFRAMES = 0.3;
 const fxOpts = { palette: FXPAL.aether, sparks: FXPAL.aetherSparks, stone: RAMPS.stone[5] };
 const trackOf = (spec) => spec.track ?? spec.mod.act.poses;
@@ -40,18 +43,28 @@ export class Player {
     this.guardT = 0; this.guardCd = 0;
     this.ghosts = []; this.ghostAcc = 0;
     // the things that move after she does: scarf, ponytail, the two tails of her coat
-    this.chains = {
-      scarf: new Chain(8, 2.6, { width: 1, colors: (i) => [i < 2 ? R.aether[6] : i < 5 ? R.aether[5] : R.aether[4], i < 5 ? R.aether[4] : R.aether[3]], glow: R.aether[4], glowFrom: 5 }),
-      hair: new Chain(6, 2.2, { width: 2, gravity: 20, drag: 0.82, colors: (i, n) => i < n - 2 ? [WREN.regions.hair[1], WREN.regions.hair[2]] : [R.aether[5], R.aether[3]], glow: R.aether[4], glowFrom: 4 }),
-      tailN: new Chain(6, 2.1, { width: 2, gravity: 30, drag: 0.8, colors: (i, n) => i === n - 2 ? [C.sigillo, R.seal[2]] : [WREN.regions.coat[1], WREN.regions.coat[3]] }),
-      tailF: new Chain(6, 2.1, { width: 2, gravity: 30, drag: 0.8, colors: (i, n) => i === n - 2 ? [R.seal[3], R.seal[1]] : [WREN.regions.coat[2], WREN.regions.coat[3]] }),
-    };
+    this.applySkin(loadSkin());
     this.alive = true;
     this.h = 0;
-    this.skin = SKIN;
     this.phasing = false;
     this.drawn = null;
     this.stepT = 0;
+  }
+
+  /** Dress Wren from a skin (from the skin editor): outfit, build, face, and the length of scarf, ponytail and coat tails. */
+  applySkin(spec) {
+    this.skinSpec = spec;
+    // her build lives in the rig under her own name; poses ask for it with body: "wren"
+    registerBody("wren", spec.body ?? {});
+    this.skin = outfitFromSkin(spec);
+    const col = chainColors(spec), P = spec.parts, n = (v) => Math.max(0, Math.min(14, Math.round(v)));
+    const chain = (len, seg, o) => (len >= 2 ? new Chain(len, seg, o) : null);
+    this.chains = Object.fromEntries(Object.entries({
+      scarf: chain(n(P.scarf), 2.6, { width: 1, colors: col.scarf, glow: col.scarfGlow, glowFrom: Math.max(1, n(P.scarf) - 3) }),
+      hair: chain(n(P.hair), 2.2, { width: 2, gravity: 20, drag: 0.82, colors: col.hair, glow: col.glow, glowFrom: Math.max(1, n(P.hair) - 2) }),
+      tailN: chain(n(P.tails), 2.1, { width: 2, gravity: 30, drag: 0.8, colors: col.tailN }),
+      tailF: chain(n(P.tails), 2.1, { width: 2, gravity: 30, drag: 0.8, colors: col.tailF }),
+    }).filter(([, c]) => c));
   }
 
   // ------------------------------------------------------------ animation
@@ -91,7 +104,8 @@ export class Player {
     this.counterT = Math.max(0, this.counterT - dt);
     this.afterDash = Math.max(0, this.afterDash - dt);
     this.guardCd = Math.max(0, this.guardCd - dt);
-    this.comboGap += dt;
+    // time since the last swing ended: only while not attacking, or a chained combo would reset itself
+    if (this.state !== "attack") this.comboGap += dt;
     if (this.dashCharges < 2) { this.dashRecharge += dt; if (this.dashRecharge > 0.55) { this.dashCharges++; this.dashRecharge = 0; } }
 
     const mode = w.game.settings.aim;
@@ -118,7 +132,7 @@ export class Player {
       case "move": {
         // the sprint ends when she stops moving (or with the next dodge, in startDash)
         if (this.sprinting && !(ax || ay)) this.sprinting = false;
-        const sp = this.sprinting ? 168 : 96;
+        const sp = this.sprinting ? SPRINT_SPEED : 96;
         const tvx = ax * sp, tvy = ay * sp, k = 1 - Math.pow(0.0001, dt);
         this.vx += (tvx - this.vx) * k;
         this.vy += (tvy - this.vy) * k;
@@ -130,11 +144,13 @@ export class Player {
         const moving = Math.hypot(this.vx, this.vy) > 14;
         const want = !moving ? P.IDLE_TRACK : this.sprinting ? P.SPRINT_TRACK : P.RUN_TRACK;
         if (this.anim.track !== want) this.play(want, !moving ? 1.2 : this.sprinting ? 0.34 : 0.44, 0);
-        if (moving) { this.stepT += dt; if (this.stepT > (this.sprinting ? 0.12 : 0.22)) { this.stepT = 0; this.dust(w, this.sprinting ? 4 : 2); } }
+        // the stride keeps up with the ground at sprint speed: no ice-skating
+        if (this.sprinting) this.anim.speed = SPRINT_STRIDE;
+        if (moving) { this.stepT += dt; if (this.stepT > (this.sprinting ? 0.08 : 0.22)) { this.stepT = 0; this.dust(w, this.sprinting ? 4 : 2); } }
         if (this.sprinting) {
           // a thin wake of aether behind her
           this.trailT += dt;
-          if (this.trailT > 0.07) { this.trailT = 0; this.ghosts.push({ q: this.finalPose(), x: this.x, y: this.y, age: 0.1, c: R.aether[4] }); }
+          if (this.trailT > 0.045) { this.trailT = 0; this.ghosts.push({ q: this.finalPose(), x: this.x, y: this.y, age: 0.1, c: R.aether[4] }); }
         }
         if (canAct) {
           if (this.buffer.attack > 0) { this.buffer.attack = 0; if (this.sprinting) { this.sprinting = false; this.beginAttack(w, aim, DASH_ATTACK); } else this.beginAttack(w, aim); }
@@ -206,8 +222,9 @@ export class Player {
       const [ax, ay] = w.game.input.axis();
       if (w.game.input.act("dodge") && (ax || ay)) {
         this.sprinting = true;
-        this.vx = this.dashDir[0] * 168; this.vy = this.dashDir[1] * 168;
+        this.vx = this.dashDir[0] * SPRINT_SPEED; this.vy = this.dashDir[1] * SPRINT_SPEED;
         this.play(P.SPRINT_TRACK, 0.34, 0);
+        this.anim.speed = SPRINT_STRIDE;
         sfx("dash");
       } else { this.vx = this.dashDir[0] * 60; this.vy = this.dashDir[1] * 60; }
     }
@@ -225,6 +242,7 @@ export class Player {
         spec = combo[this.comboIdx];
         this.comboIdx++;
         spec = { ...spec, last: this.comboIdx >= combo.length };
+        this.comboGap = 0;
       }
     }
     if (spec === COUNTER) this.counterT = 0;
@@ -437,7 +455,8 @@ export class Player {
   finalPose() {
     const q = this.currentPose();
     const { x, y, ...rest } = q;
-    return { ...rest, yaw: (rest.yaw ?? 0) + this.face };
+    // the weapon comes from the moves (a sword for now: weapons as items with their own movesets come later, see DESIGN.md)
+    return { ...rest, body: "wren", yaw: (rest.yaw ?? 0) + this.face };
   }
   dust(w, n, dir = 1) {
     w.decals.push(dustDecal(this.x - Math.cos(this.face) * 4 * dir, this.y, n));
@@ -458,7 +477,7 @@ export class Player {
     this.stepChains(q, w);
     if (behind) this.drawChains(rd, -4);
     const flashK = this.state === "guard" && this.guardT < PARRY_WINDOW ? 0.25 : 0;
-    this.drawn = drawBody(rd, q, this.x, this.y, SKIN, { alpha: blink ? 0.45 : 1, outline: this.state === "guard" && this.guardT < PARRY_WINDOW ? C.sigillo : 0, outlineK: 0.6, flash: flashK });
+    this.drawn = drawBody(rd, q, this.x, this.y, this.skin, { alpha: blink ? 0.45 : 1, outline: this.state === "guard" && this.guardT < PARRY_WINDOW ? C.sigillo : 0, outlineK: 0.6, flash: flashK });
     this.drawnAt = [Math.round(this.x), Math.round(this.y) - Math.round(this.h)];
     if (!behind) this.drawChains(rd, 6);
     if (this.counterT > 0) {
@@ -485,16 +504,16 @@ export class Player {
     let J;
     try { J = skeleton(q).joints; } catch { return; }
     const back = -Math.cos(this.face), X = this.x, Y = this.y, floor = this.y - 2;
-    const wind = back * 6 + Math.sin(w.time * 3) * 4;
+    const wind = back * 6, t = w.time;
     const c = this.chains;
-    c.scarf.step(X + J.neck[0] + back, Y + J.neck[1] + 2, wind, floor);
-    c.hair.step(X + J.crown[0] + back * 2, Y + J.crown[1] + 2, wind * 0.8, floor);
-    c.tailN.step(X + J.hipN[0] + back * 2, Y + J.hipN[1] - 2, wind * 0.6, floor);
-    c.tailF.step(X + J.hipF[0] + back * 2, Y + J.hipF[1] - 2, wind * 0.6, floor);
+    c.scarf?.step(X + J.neck[0] + back, Y + J.neck[1] + 2, wind, floor, t, 4);
+    c.hair?.step(X + J.crown[0] + back * 2, Y + J.crown[1] + 2, wind * 0.8, floor, t, 3.2);
+    c.tailN?.step(X + J.hipN[0] + back * 2, Y + J.hipN[1] - 2, wind * 0.6, floor, t, 2.4);
+    c.tailF?.step(X + J.hipF[0] + back * 2, Y + J.hipF[1] - 2, wind * 0.6, floor, t, 2.4);
   }
   drawChains(rd, bias) {
     const c = this.chains;
-    c.tailF.draw(rd, bias); c.tailN.draw(rd, bias); c.hair.draw(rd, bias); c.scarf.draw(rd, bias);
+    c.tailF?.draw(rd, bias); c.tailN?.draw(rd, bias); c.hair?.draw(rd, bias); c.scarf?.draw(rd, bias);
   }
 }
 

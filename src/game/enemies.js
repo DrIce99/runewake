@@ -51,6 +51,17 @@ export const TYPES = {
   },
 };
 
+// Aggression: the Hexborn don't wait around. Pauses between attacks are less than half what they were, the
+// telegraphs a fifth shorter (never under 0.28 s, so a reaction is always possible), and they close in faster.
+export const AGGRO = { cd: 0.45, windup: 0.8, minWindup: 0.28, speed: 1.2, spawn: 0.45, recoil: 0.5, tokens: 3 };
+for (const T of Object.values(TYPES)) {
+  T.speed = Math.round(T.speed * AGGRO.speed);
+  for (const a of T.attacks) {
+    a.windup = Math.max(AGGRO.minWindup, +(a.windup * AGGRO.windup).toFixed(3));
+    a.cd = a.cd.map((v) => +(v * AGGRO.cd).toFixed(3));
+  }
+}
+
 let uid = 0;
 export class Enemy {
   constructor(type, x, y, w) {
@@ -64,7 +75,7 @@ export class Enemy {
     this.face = Math.PI / 2;
     this.alive = true; this.gone = false;
     this.state = "spawn"; this.t = 0; this.spawning = true;
-    this.cd = 0.8 + Math.random() * 0.8;
+    this.cd = 0.25 + Math.random() * 0.45; // ready to strike almost as soon as it lands
     this.flash = 0;
     this.strafe = Math.random() < 0.5 ? 1 : -1;
     this.token = false;
@@ -97,7 +108,7 @@ export class Enemy {
       case "spawn":
         this.curPose = this.T.idle;
         this.face = toP;
-        if (this.t > 0.8) { this.state = "chase"; this.spawning = false; this.t = 0; }
+        if (this.t > AGGRO.spawn) { this.state = "chase"; this.spawning = false; this.t = 0; }
         break;
       case "chase": this.chase(dt, w, dist, toP); break;
       case "windup":
@@ -108,7 +119,7 @@ export class Enemy {
         break;
       case "recoil":
         this.curPose = { ...P.STAGGER(this.T.idle), lean: -10, crouch: 5 };
-        if (this.t > 0.75) { this.state = "chase"; this.t = 0; }
+        if (this.t > AGGRO.recoil) { this.state = "chase"; this.t = 0; }
         break;
       case "stagger":
         this.curPose = P.STAGGER(this.T.idle);
@@ -305,7 +316,7 @@ export class Enemy {
   // ------------------------------------------------------------ drawing
   drawFloor(rd, w) {
     if (this.state === "spawn") {
-      const u = Math.min(1, this.t / 0.8);
+      const u = Math.min(1, this.t / AGGRO.spawn);
       for (let i = 0; i < 48; i++) {
         const a = (i / 48) * Math.PI * 2 + this.t * 4, r = 16 * (1 - u * 0.4);
         rd.put(this.x + Math.cos(a) * r, this.y + Math.sin(a) * r * 0.4, C.hexm, 0.9);
@@ -342,7 +353,7 @@ export class Enemy {
       outlineK = this.atk.tau > -0.3 ? 1.2 : 0.5;
     }
     if (this.state === "stagger") outline = R.seal[3];
-    const alpha = this.state === "spawn" ? Math.min(1, this.t / 0.7) : 1;
+    const alpha = this.state === "spawn" ? Math.min(1, this.t / (AGGRO.spawn * 0.85)) : 1;
     const tint = w.timeStop > 0 ? [R.stone[7], 0.65] : this.slowT > 0 ? [R.aether[5], 0.3] : null;
     drawBody(rd, q, this.x, this.y, this.T.skin, { flash, outline, outlineK, alpha, tint });
     if ((this.state === "windup") && this.atk.tau > -0.26 && this.atk.tau < -0.1) {
@@ -353,7 +364,7 @@ export class Enemy {
     }
     if (this.state === "spawn") {
       const p = rd.p; p.reset(); p.place(0, 0);
-      const u = this.t / 0.8;
+      const u = Math.min(1, this.t / AGGRO.spawn);
       p.glowLine(this.x, this.y - 70 * (1 - u), this.x, this.y, 3, C.hexm, 0.6 * (1 - u));
     }
   }

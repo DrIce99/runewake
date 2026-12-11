@@ -2,10 +2,14 @@
 // impact frames, numbers). Scenes plug their own rules in through hooks.
 import { createFx, posed } from "../../vendor/pixelfx/core/index.js";
 import { T } from "../engine/level.js";
-import { W, H } from "../engine/renderer.js";
+import { W, H, bayer } from "../engine/renderer.js";
 import { C, R, RAMPS } from "../palette.js";
 import { sfx } from "../engine/audio.js";
 import { mixC, outfitPixel } from "./body.js";
+import { explore, encodeSeen, decodeSeen } from "../minimap.js";
+
+const SHADOW_STEPS = [0, 0.24, 0.4, 0.55];
+const SHADOW_GRID = 112, SHADOW_BUF = new Float32Array(SHADOW_GRID * SHADOW_GRID);
 
 export class World {
   constructor(game, scene) {
@@ -14,6 +18,8 @@ export class World {
     this.level = scene.level;
     this.props = scene.props ?? [];
     this.interactables = scene.interactables ?? [];
+    const remembered = scene.hub && game.save?.seen?.[scene.name];
+    if (remembered) scene.level.seen = decodeSeen(remembered, scene.level.w * scene.level.h);
     this.enemies = [];
     this.fx = [];
     this.projectiles = [];
@@ -24,7 +30,7 @@ export class World {
     this.stop = 0;
     this.slow = { k: 1, t: 0 };
     this.cam = { x: 0, y: 0, shake: 0, kx: 0, ky: 0 };
-    this.tokens = 2;
+    this.tokens = 3; // how many Hexborn may be mid-attack at once (the boss doesn't count)
     this.flow = null;
     this.flowT = 0;
     this.combo = 0;
@@ -36,11 +42,12 @@ export class World {
 
   // ------------------------------------------------------------ feedback
   hitstop(t) { this.stop = Math.max(this.stop, t); }
-  shake(a) { this.cam.shake = Math.min(10, Math.max(this.cam.shake, a)); }
-  kick(dx, dy) { this.cam.kx += dx; this.cam.ky += dy; }
+  shake(a) { a *= this.game.settings?.shake ?? 1; this.cam.shake = Math.min(10, Math.max(this.cam.shake, a)); }
+  kick(dx, dy) { const k = this.game.settings?.shake ?? 1; this.cam.kx += dx * k; this.cam.ky += dy * k; }
   slowmo(k, t) { this.slow = { k, t }; }
   impact(x, y, dur = 0.12, color = C.osso) { this.game.rd.impactFrame(x, y, dur, color); }
   number(x, y, v, kind = "n", z = 0) {
+    if (this.game.settings?.numbers === false) return;
     this.numbers.push({ x: x + (Math.random() - 0.5) * 10, y: y - z, v, kind, t: 0, vx: (Math.random() - 0.5) * 30 });
   }
   /** Ground height under a point: what stands there is drawn lifted by it. */
@@ -122,6 +129,18 @@ export class World {
   // ------------------------------------------------------------ update
   update(rdt) {
     this.time += rdt;
+    // exploration: what Wren can see is remembered for the map
+    this.exploreT = (this.exploreT ?? 0) - rdt;
+    if (this.player && this.exploreT <= 0) {
+      this.exploreT = 0.1;
+      if (explore(this.level, this.player.x, this.player.y) && this.scene.hub) {
+        // the city and the house remember what you've seen between visits
+        this.game.save.seen ??= {};
+        this.game.save.seen[this.scene.name] = encodeSeen(this.level.seen);
+        this.seenDirty = true;
+      }
+    }
+    if (this.seenDirty && (this.savedSeenAt ?? 0) + 2 < this.time) { this.seenDirty = false; this.savedSeenAt = this.time; this.game.persist(); }
     let dt = rdt;
     if (this.stop > 0) { this.stop -= rdt; dt = 0; }
     let k = 1;
@@ -180,6 +199,8 @@ export class World {
     if (this.game.settings.aim === "mouse") { lookX = (inp.mx - W / 2) * 0.12; lookY = (inp.my - H / 2) * 0.12; }
     else if (p.lock) { lookX = (p.lock.x - p.x) * 0.3; lookY = (p.lock.y - p.y) * 0.3; }
     else { lookX = Math.cos(p.face) * 14; lookY = Math.sin(p.face) * 10; }
+    // at sprint speed the camera runs ahead of her, so what's coming is on screen before she reaches it
+    if (p.sprinting) { lookX += p.vx * 0.2; lookY += p.vy * 0.16; }
     const tx = p.x - W / 2 + lookX, ty = p.y - (p.h ?? 0) - 20 - H / 2 + lookY;
     const s = 1 - Math.pow(0.0008, dt);
     cam.x += (tx - cam.x) * s;
@@ -196,6 +217,59 @@ export class World {
     this.cam.y = Math.max(-40, Math.min(L.ph - H, p.y - this.zAt(p.x, p.y) - 20 - H / 2));
     if (L.pw <= W) this.cam.x = (L.pw - W) / 2;
     if (L.ph <= H) this.cam.y = (L.ph - H) / 2 - 10;
+  }
+
+  // ------------------------------------------------------------ dynamic shadows
+  // (SHADOW_STEPS: how dark each of the three steps is)
+  /**
+   * The shadows a figure throws from the lamps around it: a dithered wedge on the floor pointing away from each
+   * light, longer the farther the figure stands from it, darker the brighter the light. The two strongest lamps
+   * count; each flickers a little, so the shadows breathe. Drawn on the floor, before anyone stands on it.
+   */
+  castShadows(rd, x, y, width = 6, scale = 1) {
+    const lights = this.level.lights;
+    if (!lights?.length || this.game.settings?.shadows === false) return;
+    const found = [];
+    for (let i = 0; i < lights.length; i++) {
+      // a lamp throws shadows a bit beyond its visible pool
+      const l = lights[i], dx = x - l.x, dy = (y - l.y) * 1.35, d = Math.hypot(dx, dy), reach = l.r * 1.5;
+      if (d >= reach || d < 3) continue;
+      const fall = 1 - d / reach, s = (l.k ?? 0.5) * fall * fall * (1 + 0.1 * Math.sin(this.time * 9 + i * 2.3));
+      if (s > 0.02) found.push({ l, d, s, ux: dx / d, uy: (dy / 1.35) / d });
+    }
+    if (!found.length) return;
+    found.sort((a, b) => b.s - a.s);
+    // a small scratch grid around the figure: each pixel keeps the darkest alpha, so overlapping wedges don't stack
+    const G = SHADOW_GRID, half = G >> 1, buf = SHADOW_BUF, X0 = Math.round(x) - half, Y0 = Math.round(y) - half;
+    buf.fill(0);
+    let minx = G, miny = G, maxx = -1, maxy = -1;
+    for (const { d, s, ux, uy } of found.slice(0, 2)) {
+      const len = Math.min(34, 7 + d * 0.28) * scale, alpha = Math.min(0.9, Math.sqrt(s) * 2);
+      for (let t = 1; t <= len; t++) {
+        const u = t / len, cx = x + ux * t, cy = y + uy * t * 0.75, w = width * (1 - u * 0.35), a = alpha * (1 - u * 0.85);
+        const ry = Math.max(1, w * 0.45), iw2 = 1 / (w * w), iry2 = 1 / (ry * ry);
+        for (let j = -Math.ceil(ry); j <= ry; j++)
+          for (let i = -Math.ceil(w); i <= w; i++) {
+            // the ellipse across the wedge, perpendicular to its direction
+            const along = i * ux + j * uy, across = -i * uy + j * ux;
+            if (across * across * iw2 + along * along * iry2 > 1) continue;
+            const gx = Math.round(cx + i) - X0, gy = Math.round(cy + j) - Y0;
+            if (gx < 0 || gy < 0 || gx >= G || gy >= G) continue;
+            const k = gy * G + gx;
+            if (a > buf[k]) buf[k] = a;
+            if (gx < minx) minx = gx; if (gx > maxx) maxx = gx; if (gy < miny) miny = gy; if (gy > maxy) maxy = gy;
+          }
+      }
+    }
+    // three dithered steps of darkness, like the light pools; the shadow blocks the lamp's light as well as
+    // darkening the ground, or the pool would wash it out
+    for (let gy = miny; gy <= maxy; gy++)
+      for (let gx = minx; gx <= maxx; gx++) {
+        const a = buf[gy * G + gx];
+        if (!a) continue;
+        const sx = X0 + gx, sy = Y0 + gy, q = Math.min(3, Math.floor(a * 3 + bayer(sx, sy)));
+        if (q > 0) rd.shade(sx, sy, SHADOW_STEPS[q], 0.35 + q * 0.2);
+      }
   }
 
   // ------------------------------------------------------------ draw
@@ -223,6 +297,12 @@ export class World {
     for (const e of this.enemies) items.push({ y: e.y, z: e.h, d: () => e.draw(rd, this) });
     for (const p of this.projectiles) items.push({ y: p.y, z: p.z, d: () => p.draw(rd, this) });
     if (this.player) items.push({ y: this.player.y, z: this.player.h, d: () => this.player.draw(rd, this) });
+    // dynamic shadows: everyone near a lamp throws a long shadow away from it. Sorted just before its owner, so it
+    // lands on whatever ground (or terrace) is under them and anything further south still covers it
+    const shadowOf = (o, z, wd, sc) => items.push({ y: o.y - 0.5, z, d: () => this.castShadows(rd, o.x, o.y, wd, sc) });
+    for (const e of this.enemies) if (e.alive && !e.spawning) shadowOf(e, e.h, e.T.boss ? 9 : 6, e.T.boss ? 1.5 : 1);
+    for (const pr of this.props) if (pr.caster && pr.y > y0 && pr.y < y1) shadowOf(pr, pr.z ?? this.zAt(pr.x, pr.y - 1), 6, 1);
+    if (this.player?.alive) shadowOf(this.player, this.player.h, 6, 1);
     for (const fx of this.fx) items.push({ y: fx.sortY, z: fx.z, d: () => { fx.fx.draw(rd.frame); } });
     this.scene.drawables?.(rd, this, items);
     items.sort((a, b) => a.y - b.y);

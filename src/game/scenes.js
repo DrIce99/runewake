@@ -233,10 +233,11 @@ function dropLoot(w, e) {
 // =================================================================== DUNGEON (procedural floors)
 export function buildDungeon(game, floor = 1) {
   const R0 = rng(floor * 977 + (game.save.runSeed ?? 1));
-  const GW = 4, GH = 4, CW = 30, CH = 23, W = GW * CW + 2, H = GH * CH + 3;
+  // twice the old floors: a 6x5 grid of cells (was 4x4) and twice the rooms, so there's ground to sprint across
+  const GW = 6, GH = 5, CW = 30, CH = 23, W = GW * CW + 2, H = GH * CH + 3;
   const g = grid(W, H);
   // a random spanning walk over the cell grid
-  const want = Math.min(GW * GH, 6 + Math.min(5, floor));
+  const want = Math.min(GW * GH, 12 + Math.min(10, floor * 2));
   const cells = new Map(), key = (x, y) => x + "," + y, links = [];
   let cur = [R0.int(0, GW - 1), R0.int(0, GH - 1)];
   cells.set(key(...cur), { gx: cur[0], gy: cur[1] });
@@ -258,6 +259,17 @@ export function buildDungeon(game, floor = 1) {
     c.room = { x0, y0, x1: x0 + rw - 1, y1: y0 + rh - 1, cx: x0 + (rw >> 1), cy: y0 + (rh >> 1), cell: c, state: "idle", doors: [], enemies: [] };
     rooms.push(c.room);
     g.rect(x0, y0, c.room.x1, c.room.y1, K.FLOOR);
+  }
+  // pillars in the larger halls: cover to break line of fire, and something for the lamps to throw shadows from
+  for (const r of rooms) {
+    const rw = r.x1 - r.x0 + 1, rh = r.y1 - r.y0 + 1;
+    if (rw < 18 || rh < 13 || R0.int(0, 3) === 0) continue;
+    const dx = Math.floor(rw / 2) - R0.int(4, 5), dy = Math.floor(rh / 2) - 3, wide = R0.int(0, 1);
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+      const px = r.cx + sx * dx, py = r.cy + sy * dy;
+      g.rect(px, py, px + wide, py, K.BLOCK, 30);
+      (r.pillars ??= []).push([px, py, px + wide, py]);
+    }
   }
   const carve = (x, y) => { if (g.get(x, y) === K.VOID) g.set(x, y, K.ALT); };
   for (const [a, b] of links) {
@@ -301,7 +313,7 @@ export function buildDungeon(game, floor = 1) {
   start.state = "cleared";
   far.stairs = true;
   const lights = rooms.flatMap((r) => [
-    { x: r.cx * T + 8, y: r.cy * T + 8, r: 110, c: r === start ? R.aether[2] : R.hex[1], k: 0.28 },
+    { x: r.cx * T + 8, y: r.cy * T + 8, r: 110, c: r === start ? R.aether[2] : R.hex[1], k: 0.36 },
     { x: (r.x0 + 2) * T, y: (r.y0 + 2) * T, r: 50, c: R.aether[2], k: 0.25 }, { x: (r.x1 - 1) * T, y: (r.y0 + 2) * T, r: 50, c: R.aether[2], k: 0.25 },
   ]);
   const level = new Level({ w: W, h: H, theme: "dungeon", kinds: g.kinds, heights: g.heights, lights });

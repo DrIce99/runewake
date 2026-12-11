@@ -5,6 +5,10 @@ export const ACTIONS = [
   ["attack", "Attacco"], ["dodge", "Schivata"], ["parry", "Parata"],
   ["skill", "Abilità: Lancia d'etere"], ["ult", "Suprema: Rintocco"],
   ["lock", "Aggancio bersaglio"], ["interact", "Interagisci"],
+  // shortcuts: menus and quality of life (keyboard only, they work in menus too)
+  ["map", "Mappa", "menu"], ["gear", "Equipaggiamento", "menu"], ["settings", "Comandi e impostazioni", "menu"], ["archive", "Archivio dei frammenti", "menu"],
+  ["pause", "Pausa", "menu"], ["hud", "Mostra o nascondi l'interfaccia", "menu"], ["fullscreen", "Schermo intero", "menu"],
+  ["screenshot", "Foto della schermata", "menu"],
 ];
 
 // Zenless Zone Zero as the base: right click or Shift to dodge. Space is the parry.
@@ -12,6 +16,8 @@ export const DEFAULT_BINDINGS = {
   up: ["KeyW", "ArrowUp"], down: ["KeyS", "ArrowDown"], left: ["KeyA", "ArrowLeft"], right: ["KeyD", "ArrowRight"],
   attack: ["Mouse0", null], dodge: ["Mouse2", "ShiftLeft"], parry: ["Space", null],
   skill: ["KeyE", null], ult: ["KeyQ", null], lock: ["Mouse1", null], interact: ["KeyF", null],
+  map: ["KeyM", null], gear: ["Tab", "KeyI"], settings: ["KeyO", null], archive: ["KeyJ", null], pause: ["KeyP", null],
+  hud: ["KeyH", null], fullscreen: ["F2", null], screenshot: ["F9", null],
 };
 
 const NAMES = {
@@ -42,7 +48,7 @@ export class Input {
     addEventListener("keydown", (e) => {
       if (this.capturing) return;
       const c = e.code || e.key;
-      if (c === "Space" || c === "Tab" || c.startsWith("Arrow")) e.preventDefault();
+      if (c === "Space" || c === "Tab" || c.startsWith("Arrow") || /^F\d+$/.test(c) && c !== "F5" && c !== "F12") e.preventDefault();
       if (!this.down.has(c)) this.hit.add(c);
       this.down.add(c);
     });
@@ -52,7 +58,7 @@ export class Input {
     addEventListener("mousedown", (e) => {
       this.track(e);
       if (e.button === 1) e.preventDefault(); // no autoscroll on the middle button
-      if (this.capturing || e.target.closest?.("button, .ui-panel")) return;
+      if (this.capturing || e.target.closest?.("button, .ui-panel, #minimap")) return;
       const c = "Mouse" + e.button;
       if (!this.down.has(c)) this.hit.add(c);
       this.down.add(c);

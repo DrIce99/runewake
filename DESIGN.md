@@ -54,7 +54,7 @@ mouse compreso), salvati nel browser.
 | Azione | Predefinito | Note |
 |---|---|---|
 | Combo | Clic sinistro | 4 colpi con buffer d'input 0.3 s |
-| Schivata | Clic destro / Shift sinistro | invulnerabile 0.3 s, annulla il recupero; senza direzione è un passo indietro. Tenuta: corsa (168 px/s contro 96), finisce fermandosi o con la schivata successiva; attaccare in corsa fa l'affondo |
+| Schivata | Clic destro / Shift sinistro | invulnerabile 0.3 s, annulla il recupero; senza direzione è un passo indietro. Tenuta: corsa (336 px/s contro 96, falcata 1.75x, la camera anticipa), finisce fermandosi o con la schivata successiva; attaccare in corsa fa l'affondo |
 | Parata | Spazio | finestra 0.2 s, poi 0.25 s scoperto |
 | Abilità | E | Lancia d'etere, costa 40 Etere |
 | Suprema | Q | Rintocco, richiede Flusso pieno |
@@ -80,6 +80,7 @@ mouse compreso), salvati nel browser.
 ## Struttura
 
 Casa → Città → (Arena del Rintocco: **ondate**) / (Pozzo di Velgrim: **dungeon a piani procedurali**).
+Il Pozzo: griglia 6×5 di celle da 30×23 tile, 12 + 2·piano sale (massimo 22), collegate da corridoi a Z.
 La storia arriva a frammenti: ondate 3, 6, 10 e piani 2, 4, 6. I frammenti si rileggono dal
 terminale di casa.
 
@@ -107,3 +108,47 @@ edifici, NPC e personaggi stanno tutti nello stesso spazio.
   Soglia del livello l: `60 + 40·(l-1)^1.35`. Ogni livello: +8 vita, +4% danno.
 - Le mosse della combo si sbloccano col livello. Abilità e supreme richiedono il livello e un prezzo in frammenti, pagato alla Forgia di casa.
 - I dati stanno tutti in `src/game/moves.js`: una voce nuova compare da sola nella Forgia.
+
+## Aspetto e corporatura
+
+- La corporatura è una patch del rig di pixelfx (`registerBody` in `vendor/pixelfx/core/rig.js`): moltiplicatori dello
+  spessore delle parti e della larghezza delle spalle. Le lunghezze degli arti non cambiano, così ogni mossa atterra mani
+  e piedi dove deve. Una posa la richiede con `body: "wren"`; la cache delle pose distingue le corporature.
+- Il volto si disegna sopra la parte "viso" del rig: frangia (0-2 righe), occhi anime (ciglia, iride che scurisce,
+  riflesso se c'è spazio), a punto o sottili, guance, bocca, banda di luce sui capelli. A 480x270 la testa è di pochi
+  pixel: gli occhi anime rendono di più con la testa al 115-130%.
+- Il vento sugli accessori (sciarpa, coda, falde): ogni catena ha fase casuale e frequenza ~1/sqrt(lunghezza), con un
+  piccolo scarto casuale, e la raffica scende lungo la catena; non oscillano mai all'unisono.
+
+## Armi e moveset (prossima tappa)
+
+L'arma esce dalla skin e diventa un oggetto.
+- Ogni arma ha il suo moveset: spada (le mosse attuali), spadone, pugnali, lancia, falce, martello, ma anche armi a
+  distanza e da incanto: **staffa** (combo di proiettili di etere, la carica è un'area), **arco** (colpi rapidi, il
+  colpo pesante si carica tenendo premuto, schivata con salto indietro e tiro), più avanti guanti e catene.
+- Le armi si trovano in giro: forzieri del dungeon, ricompense delle ondate, il Custode come drop garantito, alcune in vendita alla Forgia.
+- Equipaggiamento: un'arma principale e una di riserva, cambio rapido (tasto dedicato, con una mossa di scambio
+  che ZZZ usa come assist: chi cambia arma in mezzo a una combo fa un colpo di raccordo).
+- Ogni arma ha il suo livello: l'esperienza delle combo usate con lei sblocca nuove mosse del suo moveset, che si
+  personalizza nella Forgia come oggi (la combo da 4 colpi diventa per arma).
+- Dati: `src/game/weapons.js` con { id, nome, rig weapon, moveset: [id mosse], dashAttack, counter, scaling }, le mosse
+  in `moves.js` col campo `weapon`. Il salvataggio passa da `loadout` unico a `weapons: { id: { xp, loadout } }`.
+
+## Ritmo dei nemici
+
+Gli Hexborn non aspettano: `AGGRO` in `src/game/enemies.js` scala tutti i tipi. Pause tra un attacco e l'altro al 45%,
+telegrafi all'80% (mai sotto 0.28 s, il tempo minimo per reagire), velocità +20%, comparsa in 0.45 s, recupero dopo
+una parata in 0.5 s, tre nemici possono attaccare insieme (erano due). Il primo attacco arriva entro 0.25-0.7 s dall'ingaggio.
+
+## Luce e ombre
+
+- Ombre statiche: ogni lampada traccia la visibilità su una griglia di 4 px fino ai muri e ai pilastri (e al terreno
+  due gradini più alto) e la interpola: le pozze di luce hanno penombre retinate. Le sale grandi del Pozzo hanno pilastri.
+- Ombre dinamiche: chi sta vicino a una lampada proietta un cuneo d'ombra in direzione opposta, più lungo quanto più
+  è lontano, più scuro quanto più la luce è forte; contano le due lampade più forti, con un leggero tremolio. L'ombra
+  scurisce il colore e blocca la luce della lampada in quel punto. Si disattiva in Impostazioni > Gioco.
+
+## Mappa
+
+Esplorazione a raggi (120 raggi, 9 tile, fermati dai muri) ogni 0.1 s. `level.seen` è la memoria, `level.inView` ciò
+che si vede ora. Minimappa a 2 px per tile; mappa intera inquadrata sul riquadro esplorato, fino a 8 px per tile.
