@@ -12,11 +12,13 @@ import * as reap from "../../vendor/pixelfx/fx/melee/scythe-reap.js";
 import * as smash from "../../vendor/pixelfx/fx/melee/hammer-smash.js";
 import * as whip from "../../vendor/pixelfx/fx/melee/whip-crack.js";
 
-const blade = (mod) => mod.act.poses.map(([t, q, h]) => {
+/** A pixelfx act's poses with Wren's weapon in hand (and, if given, extra pose keys: two hands, an off-hand blade). */
+export const trackFor = (mod, weapon = "sword", extra = {}) => mod.act.poses.map(([t, q, h]) => {
   const { offWeapon, sb, ...rest } = q;
-  return [t, { ...rest, weapon: "sword" }, h];
+  return [t, { ...rest, weapon, ...extra }, h];
 });
-const hit = (dmg, daze, o = {}) => ({ dmg, daze, range: 50, arc: 1.3, knock: 80, stop: 0.05, shake: 2, ...o });
+const blade = (mod) => trackFor(mod, "sword");
+export const hit = (dmg, daze, o = {}) => ({ dmg, daze, range: 50, arc: 1.3, knock: 80, stop: 0.05, shake: 2, ...o });
 
 /** Combo moves. unlock: level at which the move can be slotted. */
 export const MOVES = {
@@ -35,9 +37,56 @@ for (const m of Object.values(MOVES)) { m.track = blade(m.mod); m.times = m.mod.
 
 // fixed moves (not slotted): the dash attack and the counter after a perfect dodge or parry
 export const DASH_ATTACK = { ...MOVES.affondo, start: -0.06, end: 0.5, cancel: 0.15, speed: 1.35, lunge: 220, hits: [hit(14, 14, { range: 66, arc: 0.7, knock: 160, stop: 0.07, shake: 3 })] };
-export const COUNTER = { ...MOVES.rotazione, start: -0.08, end: 0.6, cancel: 0.25, speed: 1.4, counter: true, hits: [hit(30, 40, { range: 62, arc: 7, knock: 200, stop: 0.14, shake: 6, impact: true, crit: true })] };
 
-export const DEFAULT_LOADOUT = { combo: ["fendente", "doppio", "rotazione", "pesante"], skill: "lancia", ult: "rintocco" };
+/**
+ * Counters: the blow after a perfect dodge or a parry, chosen in the Forge. Each is a combo move played faster,
+ * always critical, with its own character: wide, long, stunning or relentless.
+ */
+const counter = (base, o, hits) => ({ ...MOVES[base], start: -0.08, cancel: 0.25, speed: 1.4, ...o, counter: true, hits });
+export const COUNTERS = {
+  vortice: counter("rotazione", { name: "Vortice di risposta", desc: "Un giro completo e critico: punisce tutti quelli intorno.", unlock: 1, end: 0.6 },
+    [hit(30, 40, { range: 62, arc: 7, knock: 200, stop: 0.14, shake: 6, impact: true, crit: true })]),
+  stoccata: counter("affondo", { name: "Stoccata fulminea", desc: "Attraversi lo spazio fino al nemico e lo trafiggi. Il danno più alto su un solo bersaglio.", unlock: 2, end: 0.55, lunge: 320 },
+    [hit(46, 34, { range: 84, arc: 0.8, knock: 240, stop: 0.16, shake: 6, impact: true, crit: true })]),
+  rintronata: counter("montante", { name: "Montante stordente", desc: "Ferisce poco ma riempie quasi del tutto lo stordimento: apre la strada alla raffica.", unlock: 3, end: 0.6 },
+    [hit(18, 80, { range: 56, arc: 1.6, knock: 90, stop: 0.18, shake: 5, impact: true, crit: true })]),
+  tempesta: counter("raffica", { name: "Tempesta di lame", desc: "Sette colpi critici a bruciapelo. Carica il Flusso più di ogni altra mossa.", unlock: 4, end: 0.72, cancel: 0.45, speed: 1.3 },
+    Array.from({ length: 7 }, (_, i) => hit(7, 6, { range: 50, arc: 1.4, knock: i === 6 ? 160 : 20, stop: i === 6 ? 0.1 : 0.03, shake: i === 6 ? 5 : 1, crit: true, flux: 2 }))),
+  frusta: counter("frusta", { name: "Frustata di ritorno", desc: "La lama di luce colpisce lontano: per punire chi attacca dalla distanza.", unlock: 5, end: 0.6 },
+    [hit(34, 30, { range: 120, arc: 0.6, knock: 160, stop: 0.12, shake: 5, impact: true, crit: true })]),
+  sisma: counter("maglio", { name: "Sisma", desc: "La lama piatta al suolo: un'onda d'urto ampia che stordisce tutto il gruppo.", unlock: 7, end: 0.9, speed: 1.5, slam: 110 },
+    [hit(34, 55, { range: 72, arc: 7, knock: 220, stop: 0.16, shake: 8, impact: true, crit: true })]),
+};
+export const DEFAULT_COUNTER = "vortice";
+
+/**
+ * Charged attacks: hold the attack button. The longer the charge, the harder the blow: three levels
+ * (CHARGE_LEVELS: seconds held and multiplier). Every charged attack is heavy (it breaks armour).
+ */
+export const CHARGE_LEVELS = [{ t: 0, k: 0.75 }, { t: 0.35, k: 1 }, { t: 0.9, k: 1.55 }];
+const charged = (base, o, hits) => ({ ...MOVES[base], start: -0.06, cancel: 0.5, speed: 1.3, ...o, charged: true, heavy: true, hits });
+export const CHARGED = {
+  squarcio: charged("pesante", { name: "Squarcio", desc: "Il fendente pesante, caricato: spacca il pavimento davanti a te.", unlock: 1, end: 1.0, slam: 96 },
+    [hit(34, 40, { range: 66, arc: 1.2, knock: 240, stop: 0.14, shake: 7, impact: true })]),
+  trapasso: charged("affondo", { name: "Trapasso", desc: "Uno scatto lunghissimo che attraversa la fila di nemici.", unlock: 2, end: 0.62, lunge: 430 },
+    [hit(28, 26, { range: 72, arc: 0.9, knock: 200, stop: 0.1, shake: 5, impact: true })]),
+  ciclone: charged("rotazione", { name: "Ciclone", desc: "Tre giri di lama di fila: tutto intorno, tre volte.", unlock: 3, end: 0.95, speed: 1.0, times: [0, 0.22, 0.44] },
+    [0, 1, 2].map((i) => hit(14, 14, { range: 58, arc: 7, knock: i === 2 ? 200 : 40, stop: i === 2 ? 0.1 : 0.04, shake: i === 2 ? 5 : 2 }))),
+  terremoto: charged("maglio", { name: "Terremoto", desc: "Il colpo più lento: un'onda d'urto enorme che stordisce tutto.", unlock: 5, end: 1.05, slam: 128 },
+    [hit(36, 75, { range: 70, arc: 7, knock: 240, stop: 0.16, shake: 9, impact: true })]),
+  falciata: charged("mietitura", { name: "Grande mietitura", desc: "Un arco a tutto campo, con la portata della frusta.", unlock: 7, end: 0.95 },
+    [hit(30, 26, { range: 92, arc: 7, knock: 200, stop: 0.12, shake: 6 })]),
+};
+export const DEFAULT_CHARGED = "squarcio";
+
+/** The Runic Postures (a passive ability): each press of the ability key moves to the next, in a loop. */
+export const POSTURES = [
+  { id: "taglio", name: "Taglio", desc: "danno +30%, stordimento -20%", dmg: 1.3, daze: 0.8, res: 1, color: "etere" },
+  { id: "impatto", name: "Impatto", desc: "stordimento +70%, danno -15%", dmg: 0.85, daze: 1.7, res: 1, color: "sigillo" },
+  { id: "eco", name: "Eco", desc: "Etere e Flusso dai colpi +80%, danno -10%", dmg: 0.9, daze: 1, res: 1.8, color: "hex" },
+];
+
+export const DEFAULT_LOADOUT = { combo: ["fendente", "doppio", "rotazione", "pesante"], counter: DEFAULT_COUNTER, charged: DEFAULT_CHARGED, skill: "lancia", ult: "rintocco" };
 
 /** Abilities (E): cost in Etere, level to forge, price in shards. The cast lives in abilities.js. */
 export const SKILLS = {
@@ -47,6 +96,9 @@ export const SKILLS = {
   passo: { name: "Passo runico", desc: "Svanisci e ricompari alle spalle del nemico, colpendolo con un critico.", cost: 35, unlock: 4, price: 60 },
   pilastri: { name: "Pilastri del Lattice", desc: "Quattro guglie di pietra runica emergono in fila davanti a te.", cost: 50, unlock: 5, price: 80 },
   rombo: { name: "Rombo", desc: "Un tuono intorno a te: respinge e stordisce chiunque sia vicino.", cost: 60, unlock: 7, price: 110 },
+  // passive: they don't strike, they change how you fight
+  posture: { name: "Posture runiche", short: "Postura", desc: "Passiva. Ogni pressione cambia il tipo di attacco, in ciclo: Taglio (danno), Impatto (stordimento), Eco (Etere e Flusso).", cost: 0, unlock: 2, price: 40, passive: true },
+  mantello: { name: "Mantello d'etere", short: "Mantello", desc: "Passiva. Si accende e si spegne: finché è acceso consuma 6 Etere al secondo e i colpi che subisci fanno il 40% in meno.", cost: 0, unlock: 4, price: 70, passive: true },
 };
 /** Ultimates (Q): need a full Flusso. */
 export const ULTS = {

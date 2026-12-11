@@ -5,7 +5,18 @@ import * as parryFx from "../../vendor/pixelfx/fx/impacts/parry.js";
 import * as hitSpark from "../../vendor/pixelfx/fx/impacts/hit-spark.js";
 import * as critHit from "../../vendor/pixelfx/fx/impacts/crit-hit.js";
 import * as groundSlam from "../../vendor/pixelfx/fx/impacts/ground-slam.js";
-import { MOVES, DASH_ATTACK, COUNTER } from "./moves.js";
+import * as laserBolt from "../../vendor/pixelfx/fx/projectiles/laser-bolt.js";
+import * as energyDisc from "../../vendor/pixelfx/fx/projectiles/energy-disc.js";
+import * as plasmaShot from "../../vendor/pixelfx/fx/projectiles/plasma-shot.js";
+import * as arrowFx from "../../vendor/pixelfx/fx/projectiles/arrow.js";
+import * as arcaneOrb from "../../vendor/pixelfx/fx/arcane/arcane-orb.js";
+import * as iceLanceFx from "../../vendor/pixelfx/fx/ice/ice-lance.js";
+import * as spellCharge from "../../vendor/pixelfx/fx/arcane/spell-charge.js";
+import * as smallExplosion from "../../vendor/pixelfx/fx/explosions/small-explosion.js";
+import { createFx } from "../../vendor/pixelfx/core/index.js";
+import { SKILLS, CHARGE_LEVELS, POSTURES } from "./moves.js";
+import { WEAPONS, equipped } from "./weapons.js";
+import { sweepMove, wallSpark } from "./enemies.js";
 import { castSkill, castUlt } from "./abilities.js";
 import { loadSkin, outfitFromSkin, chainColors } from "./skin.js";
 import * as P from "./poses.js";
@@ -20,6 +31,8 @@ import { W, H } from "../engine/renderer.js";
 
 const PARRY_WINDOW = 0.2, PERFECT_DODGE = 0.24, IFRAMES = 0.3;
 const fxOpts = { palette: FXPAL.aether, sparks: FXPAL.aetherSparks, stone: RAMPS.stone[5] };
+const HOLD = 0.3; // seconds the attack button must be held to start charging
+const NEUTRAL = { dmg: 1, daze: 1, res: 1 };
 const trackOf = (spec) => spec.track ?? spec.mod.act.poses;
 const timesOf = (spec) => spec.times ?? spec.mod?.act.hits.map((h) => h.t) ?? [];
 
@@ -89,11 +102,23 @@ export class Player {
   // ------------------------------------------------------------ update
   update(dt, w, rdt) {
     const inp = w.game.input;
+    this.wpn = equipped(w.game.save);
+    if (this.chargeFx && this.state !== "charge") this.endChargeFx(); // the charge was cut short
     this.h = w.level.heightAt(this.x, this.y);
     if (inp.tap("attack")) this.buffer.attack = 0.3;
     if (inp.tap("dodge")) this.buffer.dash = 0.15;
     if (inp.tap("parry")) this.buffer.parry = 0.12;
     this.buffer.attack -= rdt; this.buffer.dash -= rdt; this.buffer.parry = (this.buffer.parry ?? 0) - rdt;
+    // how long the attack button has been held: past HOLD it becomes a charged attack
+    this.holdT = inp.act("attack") && !w.game.locked ? (this.holdT ?? 0) + rdt : 0;
+    this.postureCd = Math.max(0, (this.postureCd ?? 0) - rdt);
+    this.poiseT = (this.poiseT ?? 0) + rdt;
+    if (this.poiseT > 2) this.poise = this.poiseMax();
+    if (this.mantle) {
+      // the Aether Mantle burns Etere while it's up, and drops when it runs out (or the ability is swapped)
+      this.aether -= 6 * rdt;
+      if (this.aether <= 0 || w.game.save.loadout.skill !== "mantello") { this.aether = Math.max(0, this.aether); this.mantle = false; w.callout("Mantello spento", "muted"); }
+    }
     if (dt === 0) return; // hitstop: hold the drawing
 
     this.anim.t += dt * (this.anim.speed ?? 1);
@@ -128,6 +153,8 @@ export class Player {
       return ax || ay ? this.startDash([ax, ay], w) : this.startDash([-Math.cos(this.face), -Math.sin(this.face)], w, true);
     }
 
+    if (canAct && inp.tap("swap") && (this.state === "move" || this.state === "attack")) this.swapWeapon(w, aim);
+
     switch (this.state) {
       case "move": {
         // the sprint ends when she stops moving (or with the next dodge, in startDash)
@@ -152,8 +179,9 @@ export class Player {
           this.trailT += dt;
           if (this.trailT > 0.045) { this.trailT = 0; this.ghosts.push({ q: this.finalPose(), x: this.x, y: this.y, age: 0.1, c: R.aether[4] }); }
         }
+        if (canAct && this.holdT > HOLD) { this.startCharge(w, aim); break; }
         if (canAct) {
-          if (this.buffer.attack > 0) { this.buffer.attack = 0; if (this.sprinting) { this.sprinting = false; this.beginAttack(w, aim, DASH_ATTACK); } else this.beginAttack(w, aim); }
+          if (this.buffer.attack > 0) { this.buffer.attack = 0; if (this.sprinting) { this.sprinting = false; this.beginAttack(w, aim, this.wpn.def.dash); } else this.beginAttack(w, aim); }
           else if (this.buffer.parry > 0 && this.guardCd <= 0) { this.buffer.parry = 0; this.sprinting = false; this.startGuard(w, aim); }
           else if (inp.tap("skill")) { this.sprinting = false; this.tryskill(w, aim); }
           else if (inp.tap("ult")) { this.sprinting = false; this.tryUlt(w); }
@@ -162,6 +190,7 @@ export class Player {
       }
       case "dash": this.updateDash(dt, w, aim); break;
       case "attack": this.updateAttack(dt, w, aim, ax, ay); break;
+      case "charge": this.updateCharge(dt, w, aim, ax, ay); break;
       case "guard": {
         this.guardT += dt;
         this.vx *= 0.8; this.vy *= 0.8;
@@ -212,7 +241,7 @@ export class Player {
     if (this.buffer.attack > 0 && t > 0.08) {
       this.buffer.attack = 0;
       this.phasing = false;
-      return this.counterT > 0 ? this.beginAttack(w, aim, COUNTER) : this.beginAttack(w, aim, DASH_ATTACK);
+      return this.counterT > 0 ? this.beginAttack(w, aim, this.counterMove(w)) : this.beginAttack(w, aim, this.wpn.def.dash);
     }
     if (t > 0.26) {
       this.state = "move";
@@ -230,12 +259,57 @@ export class Player {
     }
   }
 
+  // ------------------------------------------------------------ charged attack
+  /** The charged attack chosen in the Forge. */
+  chargedMove(w) { const { def, st } = equipped(w.game.save); return def.charged[st.charged] ?? Object.values(def.charged)[0]; }
+  startCharge(w, aim) {
+    const spec = this.chargedMove(w), wind = poseAt(trackOf(spec), spec.start);
+    this.state = "charge"; this.atk = null; this.sprinting = false;
+    this.chargeT = 0; this.chargeLvl = 0;
+    this.vx = 0; this.vy = 0;
+    this.face = aim;
+    const { x, y, ...hold } = wind;
+    this.play([[0, P.IDLE], [0.16, { ...hold, crouch: (hold.crouch ?? 0) + 3 }, "out"], [0.6, { ...hold, crouch: (hold.crouch ?? 0) + 4 }]], 0, 0);
+    sfx("teleGold");
+    // with the staff, the charge is a spell gathering in the hand
+    if (this.wpn?.def.rig === "staff") this.chargeFx = w.spawnFx(spellCharge, { x: this.x, y: this.y, palette: AETHER, flip: Math.cos(this.face) < 0 }, this.y + 3, { follow: () => [this.x, this.y], dy: 3 });
+  }
+  endChargeFx() { this.chargeFx?.fx.stop?.(); this.chargeFx = null; }
+  updateCharge(dt, w, aim, ax, ay) {
+    if (this.chargeFx) this.chargeFx.fx.options.flip = Math.cos(this.face) < 0;
+    const inp = w.game.input;
+    this.chargeT += dt;
+    this.face = turnToward(this.face, aim, dt * 10);
+    if (ax || ay) this.moveBy(ax * 28 * dt, ay * 28 * dt, w); // a slow shuffle while she gathers the blow
+    for (let i = this.chargeLvl + 1; i < CHARGE_LEVELS.length; i++)
+      if (this.chargeT >= CHARGE_LEVELS[i].t) {
+        this.chargeLvl = i;
+        sfx(i === CHARGE_LEVELS.length - 1 ? "parry" : "skill");
+        w.decals.push(ringDecal(this.x, this.y, i === CHARGE_LEVELS.length - 1 ? R.seal[5] : R.aether[5], 0.3, 20 + i * 8));
+        if (i === CHARGE_LEVELS.length - 1) w.callout("Carica piena", "sigillo");
+      }
+    // the other buttons still answer: parry and the big moves cut the charge short
+    if (this.buffer.parry > 0 && this.guardCd <= 0) { this.buffer.parry = 0; this.state = "move"; this.endChargeFx(); return this.startGuard(w, aim); }
+    if (inp.tap("skill")) { const s = SKILLS[w.game.save.loadout.skill]; if (s?.passive || (s && this.aether < s.cost)) this.tryskill(w, aim); else { this.state = "move"; return this.tryskill(w, aim); } }
+    if (inp.tap("ult") && this.flux >= 100) { this.state = "move"; return this.tryUlt(w); }
+    // let go (or hold too long): the blow, scaled by the charge reached
+    if (!inp.act("attack") || this.chargeT > 2.5) {
+      const base = this.chargedMove(w), L = CHARGE_LEVELS[this.chargeLvl], full = this.chargeLvl === CHARGE_LEVELS.length - 1;
+      const spec = { ...base, hits: base.hits.map((h) => ({ ...h, dmg: h.dmg * L.k, daze: h.daze * L.k, crit: h.crit || full, impact: h.impact || full })) };
+      if (full) { w.slowmo(0.5, 0.12); w.game.rd.aberr = 2; }
+      this.endChargeFx();
+      this.beginAttack(w, aim, spec);
+    }
+  }
+
   // ------------------------------------------------------------ attacks
+  /** The counter chosen in the Forge. */
+  counterMove(w) { const { def, st } = equipped(w.game.save); return def.counter[st.counter] ?? Object.values(def.counter)[0]; }
   beginAttack(w, aim, forced = null) {
     let spec = forced;
     if (!spec) {
-      if (this.counterT > 0) spec = COUNTER;
-      else if (this.afterDash > 0) spec = DASH_ATTACK;
+      if (this.counterT > 0) spec = this.counterMove(w);
+      else if (this.afterDash > 0) spec = this.wpn.def.dash;
       else {
         const combo = this.combo(w);
         if (this.comboGap > 0.55 || this.comboIdx >= combo.length) this.comboIdx = 0;
@@ -245,7 +319,7 @@ export class Player {
         this.comboGap = 0;
       }
     }
-    if (spec === COUNTER) this.counterT = 0;
+    if (spec.counter) this.counterT = 0;
     // aim assist: snap toward the nearest foe in a generous cone
     let face = aim;
     const semi = w.game.settings.aim === "move";
@@ -268,6 +342,22 @@ export class Player {
   updateAttack(dt, w, aim, ax, ay) {
     const a = this.atk, spec = a.spec;
     a.t = this.anim.t;
+    // parry, ability and ultimate cut any swing short, at any moment (ZZZ-style): the defence and the big
+    // moves always answer at once. An ability you can't afford doesn't cancel anything, it just says so.
+    if (!w.game.locked && !spec.skill) { // (a cast in progress is not cut: its spell would be lost)
+      const inp = w.game.input, cut = () => { this.state = "move"; this.blendDur = 0.05; this.comboGap = 0; this.atk = null; };
+      if (this.buffer.parry > 0 && this.guardCd <= 0) { this.buffer.parry = 0; cut(); this.startGuard(w, aim); return; }
+      if (inp.tap("skill")) {
+        const s = SKILLS[w.game.save.loadout.skill];
+        if (s?.passive) this.tryskill(w, aim); // a posture or the mantle doesn't stop the swing
+        else if (s && this.aether >= s.cost) { cut(); this.tryskill(w, aim); return; }
+        else this.tryskill(w, aim);
+      }
+      if (inp.tap("ult")) {
+        if (this.flux >= 100) { cut(); this.tryUlt(w); return; }
+        this.tryUlt(w);
+      }
+    }
     // root motion: the act's own stepping, carried along the facing
     const q = poseAt(trackOf(spec), a.t), x = q.x ?? 0, dx = x - a.lastX;
     a.lastX = x;
@@ -276,7 +366,14 @@ export class Player {
     if (fwd) this.moveBy(Math.cos(this.face) * fwd, Math.sin(this.face) * fwd, w);
     if (!a.fx && a.t >= 0) {
       a.fx = true;
-      if (!spec.skill) w.aimedFx(spec.mod, this.x, this.y, this.face, fxOpts);
+      if (!spec.skill && spec.mod && !spec.hits.every((h) => h.shot) && !spec.noSwingFx) w.aimedFx(spec.mod, this.x, this.y, this.face, fxOpts);
+      // spells cast with a weapon: a beam from the hand, a burst around her, a circle under her feet
+      for (const c of spec.castFx ?? []) {
+        const rec = c.self ? w.spawnFx(c.mod, { x: this.x, y: this.y, ...c.o }, this.y + (c.under ? -8 : 2), { z: this.h })
+          : w.aimedFx(c.mod, this.x, this.y, this.face, { ...c.o }, c.height ?? 24);
+        // looping spells (a beam, a circle) last as long as the move, then fade
+        if (rec.fx.meta?.loop) w.later(c.life ?? (spec.end - Math.max(0, spec.start)) / (spec.speed ?? 1), () => rec.fx.stop?.());
+      }
       if (!spec.onFire) sfx("swing", spec.sfx ?? 0);
       w.kick(Math.cos(this.face) * 2, Math.sin(this.face) * 2);
       spec.onFire?.();
@@ -285,19 +382,24 @@ export class Player {
       this.doHit(w, spec, spec.hits[a.hit]);
       a.hit++;
     }
+    // still holding after a plain blow has landed: wind up the charged attack instead of the next swing
+    if (this.holdT > HOLD && !spec.counter && !spec.skill && !spec.charged && a.hit >= spec.hits.length && !w.game.locked) { this.startCharge(w, aim); return; }
     if (this.buffer.attack > 0) a.queued = true;
     const lastHit = a.times[Math.min(spec.hits.length, a.times.length) - 1] ?? 0;
-    const chainable = !spec.counter && !spec.skill && !spec.last;
+    const chainable = !spec.counter && !spec.skill && !spec.charged && !spec.last;
     if (a.queued && a.t >= Math.max(spec.cancel, lastHit + 0.04) && chainable) {
       this.buffer.attack = 0;
       return this.beginAttack(w, aim);
     }
     // moving cancels the recovery once the blow has landed
     if ((ax || ay) && a.t > lastHit + (spec.heavy ? 0.35 : 0.16)) { this.state = "move"; this.blendDur = 0.1; this.comboGap = 0; return; }
-    if (this.buffer.parry > 0 && a.t > lastHit + 0.08) { this.buffer.parry = 0; this.state = "move"; this.startGuard(w, aim); return; }
     if (a.t >= spec.end) { this.state = "move"; this.blendDur = 0.12; this.comboGap = 0; if (spec.last) this.comboIdx = 0; }
   }
+  /** What the equipped posture does to a blow (neutral without the Runic Postures). */
+  postureMods(w) { return w.game.save.loadout.skill === "posture" ? POSTURES[this.posture ?? 0] : NEUTRAL; }
   doHit(w, spec, h) {
+    if (h.shot) return this.fireShots(w, spec, h);
+    const mods = this.postureMods(w), wd = this.wpn?.def ?? WEAPONS.spada;
     const cx = this.x + Math.cos(this.face) * 8, cy = this.y + Math.sin(this.face) * 8;
     let landed = 0;
     for (const e of w.enemies) {
@@ -305,10 +407,10 @@ export class Player {
       const dx = e.x - cx, dy = e.y - cy, d = Math.hypot(dx, dy);
       if (d > h.range + e.r) continue;
       if (h.arc < 6.2 && Math.abs(angDiff(Math.atan2(dy, dx), this.face)) > h.arc / 2 + 0.25 && d > 14) continue;
-      let dmg = h.dmg * w.game.stats.dmg * (0.9 + Math.random() * 0.2);
-      const crit = h.crit || Math.random() < 0.12;
+      let dmg = h.dmg * w.game.stats.dmg * mods.dmg * (0.9 + Math.random() * 0.2);
+      const crit = h.crit || Math.random() < 0.12 + (wd.crit ?? 0);
       if (crit) dmg *= 1.5;
-      e.takeHit(w, { dmg: Math.round(dmg), daze: h.daze, knock: h.knock, dir: Math.atan2(e.y - this.y, e.x - this.x), heavy: spec.heavy || h.impact, crit, from: this });
+      e.takeHit(w, { dmg: Math.round(dmg), daze: h.daze * mods.daze, knock: h.knock, dir: Math.atan2(e.y - this.y, e.x - this.x), heavy: spec.heavy || h.impact, crit, from: this });
       landed++;
       const sx = e.x, sy = e.y;
       w.spawnFx(crit ? critHit : hitSpark, { x: sx, y: sy, flip: Math.cos(this.face) < 0, palette: crit ? FXPAL.seal : FXPAL.aether, height: 20 }, sy + 2);
@@ -319,8 +421,7 @@ export class Player {
       w.shake(5);
     }
     if (landed) {
-      this.aether = Math.min(100, this.aether + 3 * landed);
-      this.flux = Math.min(100, this.flux + 2.2 * landed);
+      this.landed(w, landed, h, mods, wd);
       w.hitstop(h.stop);
       w.shake(h.shake);
       w.kick(Math.cos(this.face) * 3, Math.sin(this.face) * 3);
@@ -328,6 +429,27 @@ export class Player {
       if (h.impact) { w.impact(this.x + Math.cos(this.face) * 30, this.y - 20 + Math.sin(this.face) * 30, 0.1, C.osso); w.game.rd.aberr = 2; }
       for (let i = 0; i < landed; i++) w.addCombo();
     }
+  }
+
+  /** What every blow that lands gives back: Etere, Flusso, and experience for the weapon in hand. */
+  landed(w, n, h, mods = this.postureMods(w), wd = this.wpn?.def ?? WEAPONS.spada) {
+    this.aether = Math.min(100, this.aether + 3 * n * mods.res * (wd.aether ?? 1));
+    this.flux = Math.min(100, this.flux + (2.2 + (h.flux ?? 0)) * n * mods.res);
+    w.game.gainWeaponXP?.(n);
+  }
+  /** A ranged blow: n shots fanned around the aim, from the weapon's tip. */
+  fireShots(w, spec, h) {
+    const s = h.shot, n = s.n ?? 1, wd = this.wpn?.def ?? WEAPONS.spada;
+    for (let i = 0; i < n; i++) {
+      const off = n > 1 ? (i - (n - 1) / 2) * s.spread : (Math.random() - 0.5) * (s.spread * 0.3);
+      const a = this.face + off;
+      w.projectiles.push(new Shot(this.x + Math.cos(a) * 12, this.y + Math.sin(a) * 6, a, this.h, {
+        ...s, dmg: h.dmg * w.game.stats.dmg, daze: h.daze, knock: h.knock, crit: h.crit, critChance: 0.12 + (wd.crit ?? 0),
+        heavy: spec.heavy || h.impact, stop: h.stop, shake: h.shake, impact: h.impact, owner: this, mods: this.postureMods(w), hit: h,
+      }));
+    }
+    sfx(s.kind === "arrow" ? "shot" : "skill");
+    w.kick(-Math.cos(this.face) * 2, -Math.sin(this.face) * 2);
   }
 
   // ------------------------------------------------------------ lock-on (semi-automatic aim)
@@ -361,9 +483,23 @@ export class Player {
   }
 
   // ------------------------------------------------------------ skill and ultimate
+  /** The combo of the weapon in hand, as slotted in the Forge. */
   combo(w) {
-    const ids = w.game.save.loadout.combo.filter((id) => MOVES[id]);
-    return (ids.length ? ids : ["fendente"]).map((id) => MOVES[id]);
+    const { def, st } = equipped(w.game.save), ids = (st.combo ?? []).filter((id) => def.combo[id]);
+    return (ids.length ? ids : [Object.keys(def.combo)[0]]).map((id) => def.combo[id]);
+  }
+  /** Swap to the second weapon. Mid-swing, the new weapon carries the combo on at once (the switch attack). */
+  swapWeapon(w, aim) {
+    const sv = w.game.save, e = sv.equip;
+    if (!e?.alt || !sv.weapons[e.alt]) { w.callout("Nessuna seconda arma", "muted"); return; }
+    [e.main, e.alt] = [e.alt, e.main];
+    this.wpn = equipped(sv);
+    this.comboIdx = 0;
+    w.callout(this.wpn.def.name, "sigillo");
+    w.decals.push(ringDecal(this.x, this.y, R.seal[5], 0.25, 22));
+    sfx("swing", 0);
+    w.game.persist();
+    if (this.state === "attack" && !this.atk?.spec.skill) { this.state = "move"; this.beginAttack(w, aim); }
   }
   tryskill(w, aim) { castSkill(this, w, aim); }
   fireLance(w) {
@@ -421,7 +557,24 @@ export class Player {
     src.parried?.(w, att, this);
     w.addCombo();
   }
+  /** Wren's stance (hidden): it depends on the weapon in hand, and grows while she charges a blow. */
+  poiseMax() { return (this.wpn?.def.poise ?? 18) * (this.state === "charge" ? 1.5 : 1); }
   hurt(w, dmg, src) {
+    if (this.mantle) dmg = Math.max(1, Math.round(dmg * 0.6)); // the Aether Mantle takes the edge off
+    // stance: in the middle of a blow (or a cast, or a charge) she takes the hit and carries on, while it holds
+    const busy = this.state === "attack" || this.state === "charge";
+    this.poiseT = 0;
+    this.poise = (this.poise ?? this.poiseMax()) - dmg;
+    if (busy && this.poise > 0 && this.hp - dmg > 0) {
+      this.hp -= dmg;
+      w.number(this.x, this.y - 40, dmg, "hurt", this.h);
+      sfx("hurt"); w.shake(2); w.hitstop(0.03);
+      w.game.rd.tint = 0.5;
+      this.hurtIframes = 0.25;
+      w.spawnFx(hitSpark, { x: this.x, y: this.y, palette: FXPAL.hex, height: 24 }, this.y + 2);
+      return;
+    }
+    this.poise = this.poiseMax();
     this.sprinting = false;
     this.hp = Math.max(0, this.hp - dmg);
     w.number(this.x, this.y - 40, dmg, "hurt", this.h);
@@ -455,7 +608,14 @@ export class Player {
   finalPose() {
     const q = this.currentPose();
     const { x, y, ...rest } = q;
-    // the weapon comes from the moves (a sword for now: weapons as items with their own movesets come later, see DESIGN.md)
+    // the generic poses (idle, run, dash, casts) are keyed with a sword: put the weapon in hand instead, carried
+    // the way that weapon is carried (a staff upright, a hammer on the shoulder, a bow low)
+    const d = this.wpn?.def;
+    if (d && rest.weapon === "sword" && d.rig !== "sword") {
+      rest.weapon = d.rig;
+      if (d.pose?.offWeapon) rest.offWeapon = d.pose.offWeapon;
+      if (d.hold && this.state !== "attack" && this.state !== "charge") Object.assign(rest, d.hold);
+    }
     return { ...rest, body: "wren", yaw: (rest.yaw ?? 0) + this.face };
   }
   dust(w, n, dir = 1) {
@@ -480,6 +640,16 @@ export class Player {
     this.drawn = drawBody(rd, q, this.x, this.y, this.skin, { alpha: blink ? 0.45 : 1, outline: this.state === "guard" && this.guardT < PARRY_WINDOW ? C.sigillo : 0, outlineK: 0.6, flash: flashK });
     this.drawnAt = [Math.round(this.x), Math.round(this.y) - Math.round(this.h)];
     if (!behind) this.drawChains(rd, 6);
+    if (this.state === "charge") {
+      // the charge gathers at her feet: aether, then gold when it's full
+      const lvl = this.chargeLvl, full = lvl === CHARGE_LEVELS.length - 1, col = full ? R.seal[5] : R.aether[5];
+      const r = 8 + lvl * 4 + Math.sin(w.time * 20) * (full ? 1.5 : 0.5), n = 10 + lvl * 6;
+      for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2 - w.time * (4 + lvl * 3); rd.put(this.x + Math.cos(a) * r, this.y + Math.sin(a) * r * 0.35, col, 0.9); rd.light(this.x + Math.cos(a) * r, this.y + Math.sin(a) * r * 0.35, col, 0.6 + lvl * 0.2); }
+    }
+    if (this.mantle) {
+      // the mantle: a slow shimmer of aether over her outline
+      for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2 + w.time * 2, yy = this.y - 18 + Math.sin(w.time * 3 + i) * 14; rd.light(this.x + Math.cos(a) * 9, yy, R.aether[4], 0.45); }
+    }
     if (this.counterT > 0) {
       // the counter is primed: a ring of aether at the feet
       const p = rd.p; p.reset(); p.place(0, 0);
@@ -518,6 +688,88 @@ export class Player {
 }
 
 // ------------------------------------------------------------ the aether lance (skill projectile)
+// what each kind of shot looks like in flight: pixelfx's projectile loops, in the aether palette for the staff
+const AETHER = ["#03161a", "#073036", "#0b5258", "#11857f", "#1fbcaa", "#3ff0d8", "#9ffbee", "#ffffff"];
+const SHOT_FX = {
+  laser: { mod: laserBolt, o: { palette: AETHER, length: 22 } },
+  disc: { mod: energyDisc, o: { palette: AETHER.slice(1), size: 6 } },
+  plasma: { mod: plasmaShot, o: { palette: AETHER, size: 5 } },
+  orb: { mod: arcaneOrb, o: { palette: AETHER }, lift: 52 },
+  ice: { mod: iceLanceFx, o: { length: 26 } },
+  arrow: { mod: arrowFx, o: {} },
+};
+/** Wren's shots: aether darts, discs, orbs and lances from the staff, arrows from the bow. */
+class Shot {
+  constructor(x, y, a, z, o) {
+    Object.assign(this, { x, y, a, z, o, t: 0, dead: false, trail: [], hitSet: new Set(), life: (o.range ?? 230) / (o.speed ?? 360) });
+    const v = SHOT_FX[o.vfx ?? (o.kind === "arrow" ? "arrow" : null)];
+    if (v) { this.v = v; this.vfx = createFx(v.mod, { ...v.o, seed: (Math.random() * 99) | 0 }); }
+  }
+  update(dt, w) {
+    const o = this.o;
+    this.t += dt;
+    this.vfx?.update(dt);
+    this.trail.push([this.x, this.y]);
+    if (this.trail.length > (o.kind === "beam" ? 14 : o.kind === "arrow" ? 3 : 7)) this.trail.shift();
+    const blocked = sweepMove(this, Math.cos(this.a) * o.speed * dt, Math.sin(this.a) * o.speed * dt, w.level, this.z);
+    if (blocked) { this.dead = true; wallSpark(w, this, o.kind === "arrow" ? FXPAL.seal : FXPAL.aether); return; }
+    if (this.t > this.life) { this.dead = true; return; }
+    const reach = 7 + (o.size ?? 1) * 4;
+    for (const e of w.enemies) {
+      if (!e.alive || e.spawning || this.hitSet.has(e)) continue;
+      if (Math.hypot(e.x - this.x, e.y - this.y) > reach + e.r) continue;
+      this.hitSet.add(e);
+      this.strike(w, e, 1);
+      if (o.blast) {
+        // an exploding arrow: everyone near the first one it hits
+        w.spawnFx(smallExplosion, { x: this.x, y: this.y, size: 0.4 }, this.y + 2);
+        for (const f of w.enemies) if (f !== e && f.alive && !f.spawning && Math.hypot(f.x - this.x, f.y - this.y) < o.blast) this.strike(w, f, 0.6);
+      }
+      if (!o.pierce) { this.dead = true; return; }
+    }
+  }
+  strike(w, e, k) {
+    const o = this.o, m = o.mods ?? { dmg: 1, daze: 1, res: 1 }, crit = o.crit || Math.random() < o.critChance;
+    const dmg = o.dmg * k * m.dmg * (crit ? 1.5 : 1) * (0.9 + Math.random() * 0.2);
+    e.takeHit(w, { dmg: Math.round(dmg), daze: o.daze * k * m.daze, knock: o.knock ?? 70, dir: this.a, heavy: !!o.heavy, crit, from: o.owner });
+    w.spawnFx(crit ? critHit : hitSpark, { x: e.x, y: e.y, flip: Math.cos(this.a) < 0, palette: o.kind === "arrow" ? FXPAL.seal : FXPAL.aether, height: 20 }, e.y + 2);
+    o.owner?.landed(w, 1, o.hit ?? {}, m);
+    w.addCombo();
+    if (this.hitSet.size === 1) { w.hitstop(o.stop ?? 0.03); w.shake(o.shake ?? 1); sfx("hit", !!o.impact); }
+    if (o.impact && this.hitSet.size === 1) { w.impact(e.x, e.y - 20, 0.08, C.osso); w.game.rd.aberr = 1.5; }
+  }
+  draw(rd) {
+    const o = this.o, h = 18, c = Math.cos(this.a), sn = Math.sin(this.a);
+    if (o.invisible) return;
+    if (this.vfx) {
+      const left = c < 0, fo = this.vfx.options;
+      fo.x = this.x; fo.y = this.y - h + (this.v.lift ?? 0); fo.flip = left; fo.angle = left ? this.a + Math.PI : this.a;
+      this.vfx.draw(rd.frame);
+      rd.light(this.x, this.y - h, o.kind === "arrow" ? R.seal[4] : R.aether[5], 0.4);
+      rd.shadow(this.x, this.y, 2, 1, 0.25);
+      return;
+    }
+    if (o.kind === "arrow") {
+      // shaft, fletching, a white head; a faint gold trail
+      for (let i = -7; i <= 0; i++) rd.put(this.x + c * i, this.y - h + sn * i, i > -2 ? 0xffffffff : i < -5 ? R.seal[5] : 0xff3a5a8a);
+      for (const [x, y] of this.trail) rd.light(x, y - h, R.seal[4], 0.25);
+      rd.light(this.x, this.y - h, R.seal[5], 0.4);
+      if ((o.size ?? 1) > 1) { const p = rd.p; p.reset(); p.place(0, 0); p.glow(this.x, this.y - h, 6, R.seal[5], 0.6); }
+    } else {
+      const big = (o.size ?? 1) + (o.kind === "orb" ? 1 : 0), col = R.aether[5], hot = R.aether[7];
+      for (let i = 0; i < this.trail.length; i++) {
+        const [x, y] = this.trail[i], k = (i + 1) / this.trail.length;
+        rd.put(x, y - h, col, k * 0.9); rd.light(x, y - h, col, k * 0.45);
+      }
+      for (let j = -big; j <= big; j++) for (let i = -big; i <= big; i++) if (i * i + j * j <= big * big + 1) rd.put(this.x + i, this.y - h + j, i * i + j * j < big ? hot : col);
+      const p = rd.p; p.reset(); p.place(0, 0);
+      p.glow(this.x, this.y - h, 6 + big * 3, col, 0.7);
+      if (o.kind === "beam") p.beam(this.x - c * 14, this.y - h - sn * 14, this.x, this.y - h, 2, C.osso);
+    }
+    rd.shadow(this.x, this.y, 2, 1, 0.25);
+  }
+}
+
 class Lance {
   constructor(x, y, a, z = 0) {
     this.x = x; this.y = y; this.a = a; this.z = z; this.t = 0; this.hit = new Set(); this.dead = false; this.trail = [];
@@ -527,9 +779,8 @@ class Lance {
     const sp = 430;
     this.trail.push([this.x, this.y]);
     if (this.trail.length > 10) this.trail.shift();
-    this.x += Math.cos(this.a) * sp * dt;
-    this.y += Math.sin(this.a) * sp * dt;
-    if (w.level.solidAt(this.x, this.y) || w.level.heightAt(this.x, this.y) > this.z + 6 || this.t > 0.55) { this.dead = true; w.decals.push(ringDecal(this.x, this.y, R.aether[5], 0.3, 26)); return; }
+    const blocked = sweepMove(this, Math.cos(this.a) * sp * dt, Math.sin(this.a) * sp * dt, w.level, this.z);
+    if (blocked || this.t > 0.55) { this.dead = true; w.decals.push(ringDecal(this.x, this.y, R.aether[5], 0.3, 26)); if (blocked) wallSpark(w, this, FXPAL.aether); return; }
     for (const e of w.enemies) {
       if (!e.alive || e.spawning || this.hit.has(e)) continue;
       if (Math.hypot(e.x - this.x, e.y - this.y) < 16 + e.r) {

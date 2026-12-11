@@ -13,7 +13,9 @@ import * as meteor from "../../vendor/pixelfx/fx/fire/meteor.js";
 import * as timeStop from "../../vendor/pixelfx/fx/arcane/time-stop.js";
 import * as pillar from "../../vendor/pixelfx/fx/holy/holy-pillar.js";
 import * as P from "./poses.js";
-import { SKILLS, ULTS, COUNTER } from "./moves.js";
+import { SKILLS, ULTS, COUNTERS, POSTURES } from "./moves.js";
+import { ringDecal } from "./player.js";
+const COUNTER = COUNTERS.vortice; // the Runic Step strikes with the spin, whatever counter is equipped
 import { FXPAL, actorFromPose } from "./world.js";
 import { C, R, RAMPS } from "../palette.js";
 import { sfx } from "../engine/audio.js";
@@ -37,6 +39,24 @@ const CAST_SLAM = { mod: null, track: [[-0.25, P.IDLE], [-0.08, RAISE, "out"], [
 
 // ------------------------------------------------------------------ abilities
 const CAST = {
+  // ---- passive: no swing, no cost, they change how the next blows land
+  posture(p, w) {
+    if (p.postureCd > 0) return;
+    p.postureCd = 0.25;
+    p.posture = ((p.posture ?? 0) + 1) % POSTURES.length;
+    const ps = POSTURES[p.posture], col = ps.color === "sigillo" ? SEAL8[5] : ps.color === "hex" ? RAMPS.hex[4] : AETHER8[5];
+    w.callout(`Postura: ${ps.name}`, ps.color);
+    w.decals.push(ringDecal(p.x, p.y, col, 0.35, 30));
+    sfx("ui");
+  },
+  mantello(p, w) {
+    if (!p.mantle && p.aether < 10) { w.callout("Etere insufficiente", "muted"); return; }
+    p.mantle = !p.mantle;
+    w.callout(p.mantle ? "Mantello d'etere" : "Mantello spento", p.mantle ? "etere" : "muted");
+    w.decals.push(ringDecal(p.x, p.y, R.aether[p.mantle ? 6 : 3], 0.4, p.mantle ? 34 : 18));
+    sfx(p.mantle ? "skill" : "ui");
+  },
+
   lancia(p, w, aim) { p.beginAttack(w, aim, { ...CAST_THRUST, onFire: () => p.fireLance(w) }); },
 
   nova(p, w, aim) {
@@ -180,10 +200,13 @@ export function castSkill(p, w, aim) {
   if (!s) return;
   if (p.aether < s.cost) { w.callout("Etere insufficiente", "muted"); return; }
   p.aether -= s.cost;
+  // an ability is a way out too: half a second where nothing can touch her (the passives don't count)
+  if (!s.passive) p.iframes = Math.max(p.iframes, 0.5);
   CAST[id](p, w, aim);
 }
 export function castUlt(p, w) {
   if (p.flux < 100) { w.callout("Flusso non pronto", "muted"); return; }
+  p.iframes = Math.max(p.iframes, 1.1); // the ultimate: a full second untouchable
   ULT[w.game.save.loadout.ult](p, w);
 }
 

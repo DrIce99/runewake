@@ -4,7 +4,7 @@ export const ACTIONS = [
   ["up", "Su"], ["down", "Giù"], ["left", "Sinistra"], ["right", "Destra"],
   ["attack", "Attacco"], ["dodge", "Schivata"], ["parry", "Parata"],
   ["skill", "Abilità: Lancia d'etere"], ["ult", "Suprema: Rintocco"],
-  ["lock", "Aggancio bersaglio"], ["interact", "Interagisci"],
+  ["lock", "Aggancio bersaglio"], ["swap", "Cambia arma"], ["interact", "Interagisci"],
   // shortcuts: menus and quality of life (keyboard only, they work in menus too)
   ["map", "Mappa", "menu"], ["gear", "Equipaggiamento", "menu"], ["settings", "Comandi e impostazioni", "menu"], ["archive", "Archivio dei frammenti", "menu"],
   ["pause", "Pausa", "menu"], ["hud", "Mostra o nascondi l'interfaccia", "menu"], ["fullscreen", "Schermo intero", "menu"],
@@ -15,7 +15,7 @@ export const ACTIONS = [
 export const DEFAULT_BINDINGS = {
   up: ["KeyW", "ArrowUp"], down: ["KeyS", "ArrowDown"], left: ["KeyA", "ArrowLeft"], right: ["KeyD", "ArrowRight"],
   attack: ["Mouse0", null], dodge: ["Mouse2", "ShiftLeft"], parry: ["Space", null],
-  skill: ["KeyE", null], ult: ["KeyQ", null], lock: ["Mouse1", null], interact: ["KeyF", null],
+  skill: ["KeyE", null], ult: ["KeyQ", null], lock: ["Mouse1", null], swap: ["KeyR", null], interact: ["KeyF", null],
   map: ["KeyM", null], gear: ["Tab", "KeyI"], settings: ["KeyO", null], archive: ["KeyJ", null], pause: ["KeyP", null],
   hud: ["KeyH", null], fullscreen: ["F2", null], screenshot: ["F9", null],
 };

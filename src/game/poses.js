@@ -48,6 +48,7 @@ export const DOWN = { ...SW, crouch: 12, lean: 14, fx: 14, fy: -4, sa: 0.2, bx: 
 export const CLAW_IDLE = { ...READY, weapon: "claw", offWeapon: "claw", sa: -0.4, sb: -0.9, crouch: 5, lean: 3, fx: 14, fy: -21, bx: 8, by: -25, ffx: 9, fbx: -8 };
 export const SPEAR_IDLE = { ...READY, weapon: "spear", two: true, fx: 9, fy: -22, sa: -0.15, crouch: 4, lean: 2, ffx: 9, fbx: -8 };
 export const GUN_IDLE = { ...READY, weapon: "pistol", fx: 13, fy: -24, sa: 0, crouch: 2, bx: 6, by: -20, ffx: 7, fbx: -7 };
+export const STAFF_IDLE = { ...READY, weapon: "staff", fx: 10, fy: -20, sa: -1.3, crouch: 2, lean: -1, bx: 5, by: -17, ffx: 7, fbx: -7 };
 export const GREAT_IDLE = { ...READY, weapon: "greatsword", two: true, fx: 12, fy: -17, sa: 0.5, crouch: 4, lean: 3, ffx: 9, fbx: -9 };
 
 export function walkTrack(base, stride = 7, speed = 0.5) {

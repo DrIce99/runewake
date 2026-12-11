@@ -222,3 +222,13 @@ kbd { font-family: "Handjet"; font-weight: 700; display: inline-grid; place-item
 #menu .bigmap { width: calc(var(--u) * 440); height: calc(var(--u) * 216); image-rendering: pixelated; background: rgba(20, 15, 34, .6); border: var(--u) solid var(--pietra); }
 #menu .legend { display: flex; flex-wrap: wrap; gap: calc(var(--u) * 3) calc(var(--u) * 10); margin-top: calc(var(--u) * 4); font-size: calc(var(--u) * 6.5); color: var(--cenere); }
 #menu .legend i { display: inline-block; width: calc(var(--u) * 5); height: calc(var(--u) * 5); margin-right: calc(var(--u) * 2); vertical-align: middle; }
+
+#skill[data-tone="sigillo"] { color: var(--sigillo); }
+#skill[data-tone="sigillo"] kbd { border-color: var(--sigillo); }
+#skill[data-tone="hex"] { color: var(--hex); }
+#skill[data-tone="hex"] kbd { border-color: var(--hex); }
+
+#weapon { display: flex; flex-direction: column; align-items: center; gap: calc(var(--u) * 1.5); font-size: calc(var(--u) * 6); color: var(--sigillo); }
+#weapon kbd { opacity: .35; }
+#weapon.ready kbd { opacity: 1; border-color: var(--sigillo); color: var(--sigillo); }
+#menu .entry .acts { display: flex; gap: calc(var(--u) * 3); }

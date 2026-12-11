@@ -253,18 +253,27 @@ function drawBody(S) {
 }
 
 // ---- what they hold: drawn along the handle from the fist, through the same depth buffer
+// Runewake patch: an oblique weapon projection for a top-down camera. With OBLIQUE > 0, the part of a weapon that
+// points toward the viewer is drawn down the screen (and away from the viewer, up), so a spear or a scythe swung at
+// the camera reads as a long shape instead of collapsing into a dot. Measured from the hand: the grip stays put.
+let OBLIQUE = 0;
+/** How much depth toward the viewer slides a weapon down the screen (0: pure side view, pixelfx's default). */
+export function setWeaponOblique(k) { OBLIQUE = k; CACHE.clear(); }
 function along(H, axis, side, part) {
   const n = cross(axis, side);
   const T = (i, k, c, lift = 0) => {
     const x = H[0] + axis[0] * i + side[0] * k + n[0] * lift, y = H[1] + axis[1] * i + side[1] * k + n[1] * lift, z = H[2] + axis[2] * i + side[2] * k + n[2] * lift;
-    const wx = Math.round(x), wy = Math.round(y);
-    if (clipWeapon && wy < 0) return;
+    if (clipWeapon && Math.round(y) < 0 && z - H[2] < 4) return; // under the floor (but not just in front of the feet)
+    const wx = Math.round(x), wy = Math.round(y - (z - H[2]) * OBLIQUE);
     const idx = (OY - wy) * BW + (OX + wx);
     if (idx < 0 || idx >= BW * BH) return;
     curFrameIndex = -1;
     plot(idx, z + 0.05, 2, part, 2, wx, wy, c);
   };
-  T.at = (i, k) => [H[0] + axis[0] * i + side[0] * k, H[1] + axis[1] * i + side[1] * k, H[2] + axis[2] * i + side[2] * k];
+  T.at = (i, k) => {
+    const z = H[2] + axis[2] * i + side[2] * k;
+    return [H[0] + axis[0] * i + side[0] * k, H[1] + axis[1] * i + side[1] * k - (z - H[2]) * OBLIQUE, z];
+  };
   return T;
 }
 const STEEL = Object.fromEntries(Object.entries({ hi: "#ffffff", a: "#e8edf6", b: "#a4afc6", d: "#68748f", gold: "#ffd84a", goldD: "#b8862a", grip: "#7a3a2a", gripD: "#4a2018", wood: "#8a5a32", woodD: "#5a3820", dark: "#3a3448", darkD: "#262033", olive: "#58663f", oliveA: "#7d8c58", oliveD: "#3a4529" }).map(([k, v]) => [k, hex(v) >>> 0]));
@@ -302,6 +311,15 @@ export const WEAPONS = {
     haft(T, -18, 36, STEEL.wood, STEEL.woodD, 0.5);
     blade(T, 36, 11, 2);
     for (let k = -2.4; k <= 2.4; k += 0.4) T(36, k, STEEL.goldD);
+  } },
+  // Runewake patch: the staff. A dark haft, a gold collar, and a crystal of aether at the head.
+  staff: { two: -9, draw(T) {
+    haft(T, -14, 25, STEEL.dark, STEEL.darkD, 0.6);
+    for (let k = -2.4; k <= 2.4; k += 0.4) (T(25.4, k, STEEL.gold), T(25.8, k, STEEL.goldD));
+    for (let i = 26.2; i <= 35; i += 0.4) {
+      const w = (i < 29.6 ? i - 26.2 : (35 - i) * 0.62) * 0.8;
+      for (let k = -w; k <= w + 0.01; k += 0.4) for (const lift of [-w * 0.6, 0, w * 0.6]) T(i, k, Math.abs(k) < 0.5 && i < 31 ? STEEL.hi : i < 29.6 ? STEEL.a : STEEL.b, lift);
+    }
   } },
   hammer: { two: -7, draw(T) {
     for (const lift of [-0.8, 0, 0.8]) for (let i = -10; i <= 18; i += 0.4) for (let k = -0.8; k <= 0.81; k += 0.4) T(i, k, k > 0.1 ? STEEL.woodD : STEEL.wood, lift);

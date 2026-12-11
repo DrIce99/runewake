@@ -2,7 +2,14 @@
 import { Level, K, T, E } from "../engine/level.js";
 import { Box, drawBox, lamp, npcBlock, townsperson, portal, well, door, gate } from "./props.js";
 import { Enemy } from "./enemies.js";
-import { Pickup } from "./pickups.js";
+import { Pickup, WeaponPickup } from "./pickups.js";
+import { unowned } from "./weapons.js";
+
+/** Pick a weapon to drop from a pool: one not owned yet if possible, else one you have (it becomes experience). */
+function weaponDrop(game, pool) {
+  const fresh = unowned(game.save).filter((id) => pool.includes(id));
+  return fresh.length ? fresh[Math.floor(Math.random() * fresh.length)] : pool[Math.floor(Math.random() * pool.length)];
+}
 import { NPCS } from "./story.js";
 import { C, R, RAMPS } from "../palette.js";
 import { sfx } from "../engine/audio.js";
@@ -132,15 +139,38 @@ export function buildCity(game, from) {
     inter.push({ x, y: y + 4, r: 24, label: `Parla con ${NPCS[id].name}`, action: talk(id) });
   }
   const spawn = from === "home" ? { x: 160, y: 196, face: Math.PI / 2 } : from === "arena" ? { x: 824, y: 212, face: Math.PI / 2 } : from === "dungeon" ? { x: 512, y: 424, face: Math.PI / 2 } : { x: 160, y: 196, face: Math.PI / 2 };
-  return { name: "city", title: "Velgrim", subtitle: "Quartiere del Rintocco", level, props, interactables: inter, spawn, hub: true };
+  const scene = { name: "city", title: "Velgrim", subtitle: "Quartiere del Rintocco", level, props, interactables: inter, spawn, hub: true };
+  if (!game.save.weapons?.lancia && !game.save.found?.cityLance) {
+    // a spear forgotten in the farthest corner of the quarter: a reward for exploring (the map shows it once seen)
+    const far = farthestTile(level, 10, 12);
+    scene.onEnter = (w) => w.pickups.push(new WeaponPickup("lancia", far.x * T + 8, far.y * T + 10, () => { game.save.found.cityLance = true; game.persist(); }));
+  }
+  return scene;
+}
+
+/** The walkable tile farthest (in steps) from a starting tile: where things get hidden. */
+function farthestTile(level, sx, sy) {
+  const dist = new Int32Array(level.w * level.h).fill(-1), q = [[sx, sy]];
+  dist[sy * level.w + sx] = 0;
+  let best = { x: sx, y: sy }, bd = 0;
+  while (q.length) {
+    const [x, y] = q.shift(), d = dist[y * level.w + x];
+    if (d > bd) { bd = d; best = { x, y }; }
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= level.w || ny >= level.h || dist[ny * level.w + nx] !== -1 || !level.canStep(x, y, nx, ny)) continue;
+      dist[ny * level.w + nx] = d + 1; q.push([nx, ny]);
+    }
+  }
+  return best;
 }
 
 // =================================================================== ARENA (waves)
 function waveRoster(n) {
   if (n % 5 === 0) return ["warden", ...Array(Math.floor(n / 5)).fill("husk")];
   const out = [];
-  let budget = 2 + n * 1.3;
-  const pool = [["husk", 1, 1], ["gunner", 1.5, 2], ["lancer", 2, 3]].filter(([, , from]) => n >= from);
+  let budget = 1.5 + n * 0.95;
+  const pool = [["husk", 1, 1], ["gunner", 1.5, 2], ["mistico", 1.6, 3], ["lancer", 2, 3]].filter(([, , from]) => n >= from);
   while (budget > 0.9) {
     const [t, cost] = pool[Math.floor(Math.random() * pool.length)];
     out.push(t);
@@ -207,6 +237,9 @@ export function buildArena(game) {
       game.record("bestWave", this.wave);
       sfx("confirm");
       w.player.hp = Math.min(w.player.maxHp, w.player.hp + 12);
+      // the Arena's weapons: the bow after wave 3, the hammer after wave 6, then one every few waves
+      const pool = this.wave >= 6 ? ["arco", "martello"] : ["arco"];
+      if (this.wave === 3 || this.wave === 6 || (this.wave > 6 && this.wave % 4 === 0)) w.pickups.push(new WeaponPickup(this.wave === 6 ? "martello" : weaponDrop(game, pool), center.x + 40, center.y));
       this.setExit(w, true);
       game.checkStory({ wave: this.wave });
     },
@@ -348,9 +381,10 @@ export function buildDungeon(game, floor = 1) {
       for (const [x, y] of r.doors) level.dyn[y * W + x] = 1;
       // push the player off a doorway they might be standing on
       sfx("teleHex");
-      const n = r.stairs && boss ? 0 : Math.min(9, 3 + Math.floor(floor * 0.9) + R0.int(0, 2));
-      const pool = ["husk", "husk", ...(floor >= 2 ? ["gunner"] : []), ...(floor >= 3 ? ["lancer"] : [])];
-      const types = r.stairs && boss ? ["warden", "husk", "gunner", "lancer"] : Array.from({ length: n }, () => pool[R0.int(0, pool.length - 1)]);
+      // fewer foes per hall, each one a real duel: two or three, up to five deep down
+      const n = r.stairs && boss ? 0 : Math.min(5, 2 + Math.floor(floor * 0.45) + R0.int(0, 1));
+      const pool = ["husk", "husk", ...(floor >= 2 ? ["gunner", "mistico"] : []), ...(floor >= 3 ? ["lancer", "lancer"] : [])];
+      const types = r.stairs && boss ? ["warden", "husk", "mistico"] : Array.from({ length: n }, () => pool[R0.int(0, pool.length - 1)]);
       types.forEach((t, i) => {
         let x, y, tries = 0;
         do { x = (R0.range(r.x0 + 1, r.x1)) * T; y = (R0.range(r.y0 + 1.5, r.y1 + 0.5)) * T; tries++; } while ((level.boxHits(x, y, 8, 6) || Math.hypot(x - w.player.x, y - w.player.y) < 70) && tries < 50);
@@ -369,6 +403,9 @@ export function buildDungeon(game, floor = 1) {
       sfx("confirm");
       if (r.stairs) this.openStairs(w);
       else if (Math.random() < 0.5) w.pickups.push(new Pickup("heart", r.cx * T + 8, r.cy * T + 8));
+      // weapons of the Well: sometimes in a cleared hall, always in the stairs hall of every second floor
+      const pool = ["pugnali", "falce", "staffa", ...(floor >= 3 ? ["spadone"] : [])];
+      if ((r.stairs && floor % 2 === 0) || Math.random() < 0.12) w.pickups.push(new WeaponPickup(weaponDrop(game, pool), r.cx * T + 8 + (r.stairs ? 28 : 0), r.cy * T + 8));
     },
     openStairs(w) {
       if (this.stairsOpen) return;

@@ -2,8 +2,9 @@
 import { FRAGMENTS } from "./game/story.js";
 import { sfx } from "./engine/audio.js";
 import { ACTIONS, DEFAULT_BINDINGS, codeLabel } from "./engine/input.js";
-import { MOVES, SKILLS, ULTS, MAX_LEVEL, xpFor } from "./game/moves.js";
+import { MOVES, COUNTERS, DEFAULT_COUNTER, CHARGED, DEFAULT_CHARGED, CHARGE_LEVELS, POSTURES, SKILLS, ULTS, MAX_LEVEL, xpFor } from "./game/moves.js";
 import { drawMap, explored } from "./minimap.js";
+import { WEAPONS, WEAPON_MAX, wxpFor, equipped } from "./game/weapons.js";
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
@@ -46,7 +47,17 @@ export class UI {
     });
     $("#hp-num").textContent = Math.ceil(p.hp);
     $("#aether i").style.width = p.aether + "%";
-    $("#skill").classList.toggle("ready", p.aether >= 40);
+    // the ability box shows what's equipped; a posture shows which one is active, the mantle whether it's up
+    const sk = SKILLS[this.game.save.loadout.skill], label = !sk ? "" : sk.id === "posture" || this.game.save.loadout.skill === "posture" ? POSTURES[p.posture ?? 0].name
+      : this.game.save.loadout.skill === "mantello" ? (p.mantle ? "Mantello on" : "Mantello") : (sk.short ?? sk.name.split(" ")[0]);
+    if (this.skillLabel !== label) { this.skillLabel = label; $("#skill span").textContent = label; }
+    $("#skill").classList.toggle("ready", sk ? (sk.passive ? true : p.aether >= sk.cost) : false);
+    // the weapon in hand, its level, and the swap key (dim when there's no second weapon)
+    const eq = equipped(this.game.save), alt = this.game.save.equip?.alt;
+    const wl = `${eq.def.name.split(" ")[0]} ${eq.st.level}`;
+    if (this.weaponLabel !== wl) { this.weaponLabel = wl; $("#weapon span").textContent = wl; }
+    $("#weapon").classList.toggle("ready", !!alt);
+    $("#skill").dataset.tone = this.game.save.loadout.skill === "posture" ? POSTURES[p.posture ?? 0].color : p.mantle ? "etere" : "";
     $("#flux").style.setProperty("--f", (p.flux / 100).toFixed(3));
     $("#flux").classList.toggle("ready", p.flux >= 100);
     document.querySelectorAll("#charges b").forEach((b, i) => b.classList.toggle("on", i < p.dashCharges));
@@ -104,6 +115,7 @@ export class UI {
     $("#skill kbd").textContent = first("skill");
     $("#flux kbd").textContent = first("ult");
     $("#prompt kbd").textContent = first("interact");
+    $("#weapon kbd").textContent = first("swap");
   }
   place(title, sub) {
     $("#place .t").textContent = title;
@@ -210,13 +222,13 @@ export class UI {
     if (this.dialogQ || g.trans) return;
     // keys inside the equipment screen: Q/E (or arrows) change tab, 1-4 pick a combo slot
     if (open && kind === "forge" && this.forgeArgs) {
-      const tabs = ["combo", "skill", "ult"], i = tabs.indexOf(this.forgeTab);
+      const tabs = ["weapons", "combo", "charged", "counter", "skill", "ult"], i = tabs.indexOf(this.forgeTab);
       const step = e.code === "KeyQ" || e.code === "ArrowLeft" ? -1 : e.code === "KeyE" || e.code === "ArrowRight" ? 1 : 0;
-      if (step) { stop(); this.forgeTab = tabs[(i + step + 3) % 3]; sfx("ui"); return this.forge(...this.forgeArgs); }
+      if (step) { stop(); this.forgeTab = tabs[(i + step + tabs.length) % tabs.length]; sfx("ui"); return this.forge(...this.forgeArgs); }
       const n = /^Digit([1-4])$/.exec(e.code)?.[1];
       if (n && this.forgeTab === "combo") {
         stop();
-        const lo = g.save.loadout, want = Number(n) - 1, firstEmpty = lo.combo.findIndex((id) => !MOVES[id]);
+        const { def, st } = equipped(g.save), want = Number(n) - 1, firstEmpty = st.combo.findIndex((id) => !def.combo[id]);
         this.forgeSlot = firstEmpty !== -1 && want > firstEmpty ? firstEmpty : want;
         sfx("ui"); return this.forge(...this.forgeArgs);
       }
@@ -431,27 +443,60 @@ export class UI {
   /** The Forge: combo slots, ability and ultimate. Forging new ones (spending shards) only at home. */
   forge(atForge, back) {
     const g = this.game, sv = g.save, L = sv.level, lo = sv.loadout;
+    // combo, charged attack and counter belong to the weapon in hand, and unlock with its level
+    const E = equipped(sv), WD = E.def, WS = E.st, WL = WS.level;
     this.forgeTab ??= "combo";
     this.forgeSlot ??= 0;
     this.forgeArgs = [atForge, back];
     const tab = this.forgeTab, again = () => this.forge(atForge, back);
     const need = L >= MAX_LEVEL ? "livello massimo" : `${sv.xp} su ${xpFor(L)} esperienza`;
     let body = "";
-    if (tab === "combo") {
+    if (tab === "weapons") {
+      const ids = Object.keys(WEAPONS), eq = sv.equip;
+      const entries = ids.map((id) => {
+        const d = WEAPONS[id], st = sv.weapons[id];
+        if (!st) return `<div class="entry locked"><h5>Arma sconosciuta <span class="meta">${d.ranged ? "a distanza" : "corpo a corpo"}</span></h5><button class="act" disabled>Da trovare</button><p>${d.found}.</p></div>`;
+        const main = eq.main === id, alt = eq.alt === id;
+        const xp = st.level >= WEAPON_MAX ? "livello massimo" : `${st.xp} su ${wxpFor(st.level)} esperienza`;
+        const btns = main ? `<button class="act" disabled>In mano</button>`
+          : `<span class="acts"><button class="act equip" data-main="${id}">Impugna</button>${alt ? `<button class="act" data-unalt="1">Togli dalla seconda</button>` : `<button class="act" data-alt="${id}">Come seconda</button>`}</span>`;
+        return `<div class="entry ${main || alt ? "on" : ""}"><h5>${d.name} <span class="meta">liv. ${st.level}${alt ? ", seconda" : ""}</span></h5>${btns}<p>${d.desc} <span class="meta">${xp}.</span></p></div>`;
+      }).join("");
+      body = `<p class="hint">Le armi si trovano nel Pozzo, nell'Arena e in giro per la città. Ognuna ha il suo moveset e sale di livello con i colpi che porti a segno: le mosse si sbloccano col livello dell'arma. ${codeLabel(g.settings.bindings.swap[0])} passa alla seconda arma, anche a metà combo.</p><div class="catalog">${entries}</div>`;
+    } else if (tab === "combo") {
       const slots = [0, 1, 2, 3].map((i) => {
-        const m = MOVES[lo.combo[i]];
+        const m = WD.combo[WS.combo[i]];
         return `<button class="slot-pick ${m ? "" : "empty"}" data-slot="${i}" aria-pressed="${i === this.forgeSlot}"><b>${i + 1}</b><span>${m ? m.name : "vuoto"}</span></button>`;
       }).join("");
-      const entries = Object.entries(MOVES).map(([id, m]) => {
-        const locked = L < m.unlock, here = lo.combo[this.forgeSlot] === id;
+      const entries = Object.entries(WD.combo).map(([id, m]) => {
+        const locked = WL < m.unlock, here = WS.combo[this.forgeSlot] === id;
         const hits = m.hits.length > 1 ? `${m.hits.length} colpi` : m.heavy ? "pesante" : "1 colpo";
-        const btn = locked ? `<button class="act" disabled>Dal livello ${m.unlock}</button>` : here ? `<button class="act" disabled>Nello slot ${this.forgeSlot + 1}</button>` : `<button class="act equip" data-move="${id}">Metti nello slot ${this.forgeSlot + 1}</button>`;
+        const btn = locked ? `<button class="act" disabled>Arma al livello ${m.unlock}</button>` : here ? `<button class="act" disabled>Nello slot ${this.forgeSlot + 1}</button>` : `<button class="act equip" data-move="${id}">Metti nello slot ${this.forgeSlot + 1}</button>`;
         return `<div class="entry ${locked ? "locked" : ""} ${here ? "on" : ""}"><h5>${m.name} <span class="meta">${hits}</span></h5>${btn}<p>${m.desc}</p></div>`;
       }).join("");
       body = `<p class="hint">Scegli uno slot (anche coi tasti 1-4), poi la mossa. La combo si ferma al primo slot vuoto; l'ultimo colpo chiude la sequenza.</p>
         <div class="slots">${slots}</div>
-        ${this.forgeSlot > 0 && lo.combo[this.forgeSlot] ? `<p><button class="act" data-clear="1">Svuota lo slot ${this.forgeSlot + 1}</button></p>` : ""}
+        ${this.forgeSlot > 0 && WS.combo[this.forgeSlot] ? `<p><button class="act" data-clear="1">Svuota lo slot ${this.forgeSlot + 1}</button></p>` : ""}
         <div class="catalog">${entries}</div>`;
+    } else if (tab === "charged") {
+      const cur = WD.charged[WS.charged] ? WS.charged : Object.keys(WD.charged)[0];
+      const entries = Object.entries(WD.charged).map(([id, m]) => {
+        const locked = WL < m.unlock, on = cur === id;
+        const meta = m.hits.length > 1 ? `${m.hits.length} colpi` : m.slam ? "onda d'urto" : m.lunge ? "scatto" : m.hits[0].arc > 6 ? "tutto intorno" : "un bersaglio";
+        const btn = locked ? `<button class="act" disabled>Arma al livello ${m.unlock}</button>` : on ? `<button class="act" disabled>Equipaggiato</button>` : `<button class="act equip" data-charged="${id}">Equipaggia</button>`;
+        return `<div class="entry ${locked ? "locked" : ""} ${on ? "on" : ""}"><h5>${m.name} <span class="meta">${meta}</span></h5>${btn}<p>${m.desc}</p></div>`;
+      }).join("");
+      const lv = CHARGE_LEVELS;
+      body = `<p class="hint">Tieni premuto ${codeLabel(g.settings.bindings.attack[0])}: dopo un colpo normale Wren carica. Rilascia per colpire: ${Math.round(lv[0].k * 100)}% subito, ${Math.round(lv[1].k * 100)}% dopo ${lv[1].t} s, ${Math.round(lv[2].k * 100)}% e critico a carica piena (${lv[2].t} s). Sempre pesante: rompe la guardia.</p><div class="catalog">${entries}</div>`;
+    } else if (tab === "counter") {
+      const cur = WD.counter[WS.counter] ? WS.counter : Object.keys(WD.counter)[0];
+      const entries = Object.entries(WD.counter).map(([id, m]) => {
+        const locked = WL < m.unlock, on = cur === id;
+        const hits = m.hits.length > 1 ? `${m.hits.length} colpi` : m.slam ? "onda d'urto" : m.hits[0].arc > 6 ? "tutto intorno" : m.hits[0].range > 90 ? "lunga portata" : "un bersaglio";
+        const btn = locked ? `<button class="act" disabled>Arma al livello ${m.unlock}</button>` : on ? `<button class="act" disabled>Equipaggiato</button>` : `<button class="act equip" data-counter="${id}">Equipaggia</button>`;
+        return `<div class="entry ${locked ? "locked" : ""} ${on ? "on" : ""}"><h5>${m.name} <span class="meta">${hits}</span></h5>${btn}<p>${m.desc}</p></div>`;
+      }).join("");
+      body = `<p class="hint">Dopo una schivata perfetta o una parata, il prossimo attacco è il contrattacco: sempre critico, col tempo rallentato.</p><div class="catalog">${entries}</div>`;
     } else {
       const isSkill = tab === "skill", table = isSkill ? SKILLS : ULTS, cur = isSkill ? lo.skill : lo.ult;
       const entries = Object.entries(table).map(([id, m]) => {
@@ -462,16 +507,19 @@ export class UI {
         else if (locked) btn = `<button class="act" disabled>Dal livello ${m.unlock}</button>`;
         else if (!atForge) btn = `<button class="act" disabled>Forgiala a casa</button>`;
         else btn = `<button class="act buy" data-buy="${id}" ${sv.shards < m.price ? "disabled" : ""}>Forgia: ${m.price} frammenti</button>`;
-        const meta = isSkill ? `${m.cost} Etere` : "Flusso pieno";
+        const meta = isSkill ? (m.passive ? "passiva" : `${m.cost} Etere`) : "Flusso pieno";
         return `<div class="entry ${locked && !owned ? "locked" : ""} ${cur === id ? "on" : ""}"><h5>${m.name} <span class="meta">${meta}</span></h5>${btn}<p>${m.desc}</p></div>`;
       }).join("");
       body = `<p class="hint">${isSkill ? `Si lancia con ${codeLabel(g.settings.bindings.skill[0])}. L'Etere si ricarica colpendo, schivando e parando.` : `Si scatena con ${codeLabel(g.settings.bindings.ult[0])} quando il Flusso è pieno.`}</p><div class="catalog">${entries}</div>`;
     }
     this.openMenu("forge", `
       <h3>${atForge ? "Forgia" : "Equipaggiamento"}</h3>
-      <p class="sub">Livello ${L}, ${need}. Frammenti: ${sv.shards}.</p>
+      <p class="sub">Livello ${L}, ${need}. Frammenti: ${sv.shards}. In mano: ${WD.name}, livello ${WL}.</p>
       <div class="tabs" role="tablist"><kbd class="tabkey">Q</kbd>
+        <button class="tab" role="tab" data-tab="weapons" aria-selected="${tab === "weapons"}">Armi</button>
         <button class="tab" role="tab" data-tab="combo" aria-selected="${tab === "combo"}">Combo</button>
+        <button class="tab" role="tab" data-tab="charged" aria-selected="${tab === "charged"}">Caricato</button>
+        <button class="tab" role="tab" data-tab="counter" aria-selected="${tab === "counter"}">Contrattacco</button>
         <button class="tab" role="tab" data-tab="skill" aria-selected="${tab === "skill"}">Abilità</button>
         <button class="tab" role="tab" data-tab="ult" aria-selected="${tab === "ult"}">Suprema</button><kbd class="tabkey">E</kbd>
       </div>
@@ -482,12 +530,17 @@ export class UI {
       m.querySelectorAll("[data-slot]").forEach((b) => (b.onclick = () => {
         const i = Number(b.dataset.slot);
         // a slot after an empty one would never be reached: pick the first empty instead
-        const firstEmpty = lo.combo.findIndex((id) => !MOVES[id]);
+        const firstEmpty = WS.combo.findIndex((id) => !WD.combo[id]);
         this.forgeSlot = firstEmpty !== -1 && i > firstEmpty ? firstEmpty : i;
         sfx("ui"); again();
       }));
-      m.querySelectorAll("[data-move]").forEach((b) => (b.onclick = () => { lo.combo[this.forgeSlot] = b.dataset.move; save(); }));
-      m.querySelector("[data-clear]")?.addEventListener("click", () => { lo.combo = lo.combo.slice(0, this.forgeSlot); save(); });
+      m.querySelectorAll("[data-move]").forEach((b) => (b.onclick = () => { WS.combo[this.forgeSlot] = b.dataset.move; save(); }));
+      m.querySelector("[data-clear]")?.addEventListener("click", () => { WS.combo = WS.combo.slice(0, this.forgeSlot); save(); });
+      m.querySelectorAll("[data-main]").forEach((b) => (b.onclick = () => { const id = b.dataset.main; if (sv.equip.alt === id) sv.equip.alt = sv.equip.main; sv.equip.main = id; this.forgeSlot = 0; save(); }));
+      m.querySelectorAll("[data-alt]").forEach((b) => (b.onclick = () => { sv.equip.alt = b.dataset.alt; save(); }));
+      m.querySelector("[data-unalt]")?.addEventListener("click", () => { sv.equip.alt = null; save(); });
+      m.querySelectorAll("[data-charged]").forEach((b) => (b.onclick = () => { WS.charged = b.dataset.charged; save(); }));
+      m.querySelectorAll("[data-counter]").forEach((b) => (b.onclick = () => { WS.counter = b.dataset.counter; save(); }));
       m.querySelectorAll("[data-equip]").forEach((b) => (b.onclick = () => { lo[tab === "skill" ? "skill" : "ult"] = b.dataset.equip; save(); }));
       m.querySelectorAll("[data-buy]").forEach((b) => (b.onclick = () => {
         const id = b.dataset.buy, item = (tab === "skill" ? SKILLS : ULTS)[id];

@@ -13,7 +13,16 @@ import * as shatter from "../../vendor/pixelfx/fx/spawn/shatter-death.js";
 import * as stunned from "../../vendor/pixelfx/fx/status/stunned.js";
 import * as muzzle from "../../vendor/pixelfx/fx/projectiles/muzzle-pistol.js";
 import * as hitSpark from "../../vendor/pixelfx/fx/impacts/hit-spark.js";
-import { sparkle } from "../../vendor/pixelfx/core/index.js";
+import * as muzzleShotgun from "../../vendor/pixelfx/fx/projectiles/muzzle-shotgun.js";
+import * as iceLance from "../../vendor/pixelfx/fx/ice/ice-lance.js";
+import * as snowBurst from "../../vendor/pixelfx/fx/ice/snowflake-burst.js";
+import * as fireball from "../../vendor/pixelfx/fx/fire/fireball.js";
+import * as voidOrb from "../../vendor/pixelfx/fx/shadow/void-orb.js";
+import * as smallExplosion from "../../vendor/pixelfx/fx/explosions/small-explosion.js";
+import * as flamePillar from "../../vendor/pixelfx/fx/fire/flame-pillar.js";
+import * as runeCircle from "../../vendor/pixelfx/fx/arcane/rune-circle.js";
+import * as shieldBlock from "../../vendor/pixelfx/fx/impacts/shield-block.js";
+import { sparkle, createFx } from "../../vendor/pixelfx/core/index.js";
 import * as P from "./poses.js";
 import { drawBody, OUTFITS as SKINS } from "./body.js";
 import { FXPAL, actorFromPose } from "./world.js";
@@ -24,29 +33,73 @@ import { sfx } from "../engine/audio.js";
 const GOLD = R.seal[4], HEXC = C.hexm;
 const withWeapon = (track, extra) => track.map(([t, q, h]) => [t, { ...q, ...extra }, h]);
 
+// Attacks: `chain` ones are follow-ups only (they come after another through `next`), so a type opens with one
+// attack and can carry on into a string of the same kind: three gold claws to parry in a row, two thrusts and a
+// magenta lunge... Every blow of a string is telegraphed on its own.
+// poise: the hidden stance. Damage chips it; while it holds, hits land without interrupting what they're doing.
 export const TYPES = {
   husk: {
-    name: "Mutaforma", xp: 10, skin: SKINS.husk, idle: P.CLAW_IDLE, hp: 55, speed: 56, r: 6, dazeMax: 45, interrupt: true, range: 30,
-    attacks: [{ mod: claw, track: claw.act.poses, color: "gold", windup: 0.55, reach: 36, arc: 1.7, dmg: 13, lunge: 130, cd: [0.9, 1.7], fx: true }],
+    name: "Mutaforma", xp: 10, skin: SKINS.husk, idle: P.CLAW_IDLE, hp: 55, speed: 56, r: 6, dazeMax: 45, poise: 8, range: 30,
+    attacks: [
+      // three claws, each a beat faster: parry, parry, parry
+      { mod: claw, track: claw.act.poses, color: "gold", windup: 0.55, reach: 36, arc: 1.7, dmg: 11, lunge: 120, cd: [0.9, 1.7], fx: true, next: 1 },
+      { mod: claw, track: claw.act.poses, color: "gold", windup: 0.36, reach: 36, arc: 1.7, dmg: 11, lunge: 110, cd: [0.9, 1.7], fx: true, next: 2, chain: true },
+      { mod: claw, track: claw.act.poses, color: "gold", windup: 0.32, reach: 38, arc: 1.9, dmg: 15, lunge: 150, cd: [1.2, 2], fx: true, chain: true },
+      // the pounce: a long leap, magenta (dodge it)
+      { mod: claw, track: claw.act.poses, color: "hex", windup: 0.7, reach: 40, arc: 1.4, dmg: 18, lunge: 420, cd: [1.4, 2.2], fx: true, far: 120 },
+      { mod: claw, track: claw.act.poses, color: "gold", windup: 0.5, reach: 36, arc: 1.7, dmg: 13, lunge: 130, cd: [0.9, 1.7], fx: true },
+    ],
   },
   lancer: {
-    name: "Lanciere", xp: 16, skin: SKINS.lancer, idle: P.SPEAR_IDLE, hp: 80, speed: 46, r: 6, dazeMax: 70, armor: true, range: 70,
+    name: "Lanciere", xp: 16, skin: SKINS.lancer, idle: P.SPEAR_IDLE, hp: 80, speed: 46, r: 6, dazeMax: 70, poise: 30, range: 70,
     attacks: [
       { mod: thrust, track: withWeapon(thrust.act.poses, { weapon: "spear", two: true }), color: "hex", windup: 0.7, reach: 78, arc: 0.6, dmg: 22, lunge: 300, cd: [1.4, 2.2], fx: false, lungeLine: true },
       { mod: sweep, track: sweep.act.poses, color: "gold", windup: 0.55, reach: 50, arc: 7, dmg: 15, cd: [1.2, 2], fx: true, close: 40 },
+      // three thrusts: gold, gold, and a magenta lunge to finish
+      { mod: thrust, track: withWeapon(thrust.act.poses, { weapon: "spear", two: true }), color: "gold", windup: 0.5, reach: 66, arc: 0.6, dmg: 12, lunge: 90, cd: [1, 1.6], fx: false, next: 3 },
+      { mod: thrust, track: withWeapon(thrust.act.poses, { weapon: "spear", two: true }), color: "gold", windup: 0.34, reach: 66, arc: 0.6, dmg: 12, lunge: 90, cd: [1, 1.6], fx: false, next: 4, chain: true },
+      { mod: thrust, track: withWeapon(thrust.act.poses, { weapon: "spear", two: true }), color: "hex", windup: 0.42, reach: 80, arc: 0.6, dmg: 20, lunge: 280, cd: [1.4, 2], fx: false, lungeLine: true, chain: true },
+      // sweep and thrust
+      { mod: sweep, track: sweep.act.poses, color: "gold", windup: 0.5, reach: 52, arc: 7, dmg: 13, cd: [1.2, 2], fx: true, close: 48, next: 6 },
+      { mod: thrust, track: withWeapon(thrust.act.poses, { weapon: "spear", two: true }), color: "gold", windup: 0.34, reach: 70, arc: 0.6, dmg: 14, lunge: 160, cd: [1.2, 1.8], fx: false, chain: true },
     ],
   },
   gunner: {
-    name: "Cecchino", xp: 12, skin: SKINS.gunner, idle: P.GUN_IDLE, hp: 38, speed: 60, r: 6, dazeMax: 35, interrupt: true, range: 190, keep: 120,
-    attacks: [{ kind: "burst", color: "gold", windup: 0.6, shots: 3, gap: 0.15, dmg: 9, speed: 190, cd: [1.6, 2.6] }],
+    name: "Cecchino", xp: 12, skin: SKINS.gunner, idle: P.GUN_IDLE, hp: 38, speed: 60, r: 6, dazeMax: 35, poise: 6, range: 190, keep: 120,
+    attacks: [
+      { kind: "burst", color: "gold", windup: 0.6, shots: 3, gap: 0.15, dmg: 9, speed: 190, cd: [1.6, 2.6] },
+      // a shotgun spread: five pellets at once, every one parryable
+      { kind: "burst", color: "gold", windup: 0.65, shots: 1, fan: 5, spread: 0.55, gap: 0.2, dmg: 7, speed: 210, cd: [1.8, 2.6], muzzle: "shotgun", close: 110 },
+      // a grenade lobbed where you stand: magenta, get out
+      { kind: "lob", color: "hex", windup: 0.7, dmg: 20, flight: 0.7, blast: 40, cd: [2.4, 3.4] },
+    ],
+  },
+  mistico: {
+    name: "Veggente", xp: 14, skin: SKINS.mistico, idle: P.STAFF_IDLE, hp: 50, speed: 50, r: 6, dazeMax: 40, poise: 14, range: 200, keep: 140,
+    attacks: [
+      // three lances of ice: gold, parry them back
+      { kind: "burst", color: "gold", windup: 0.62, shots: 3, gap: 0.13, dmg: 9, speed: 230, cd: [1.6, 2.4], spell: "ice" },
+      // a fireball: magenta, too hot to parry
+      { kind: "burst", color: "hex", windup: 0.75, shots: 1, gap: 0.2, dmg: 18, speed: 170, cd: [1.8, 2.6], spell: "fire", size: 2 },
+      // a slow void orb that follows you
+      { kind: "burst", color: "hex", windup: 0.8, shots: 1, gap: 0.2, dmg: 16, speed: 80, cd: [2.4, 3.2], spell: "void", homing: 1.6, life: 4.5, size: 3 },
+    ],
   },
   warden: {
-    name: "Custode del Rintocco", xp: 120, skin: SKINS.warden, idle: P.GREAT_IDLE, hp: 520, speed: 46, r: 9, dazeMax: 220, armor: true, boss: true, range: 56,
+    name: "Custode del Rintocco", xp: 120, skin: SKINS.warden, idle: P.GREAT_IDLE, hp: 520, speed: 46, r: 9, dazeMax: 220, poise: 120, boss: true, range: 56,
     attacks: [
       { mod: slash, track: withWeapon(slash.act.poses, { weapon: "greatsword", two: true }), color: "gold", windup: 0.5, reach: 58, arc: 1.9, dmg: 16, lunge: 110, cd: [0.1, 0.2], fx: true, next: 1 },
-      { mod: double, track: withWeapon(double.act.poses, { weapon: "greatsword", two: true }), color: "gold", windup: 0.32, reach: 58, arc: 1.9, dmg: 14, lunge: 90, cd: [0.9, 1.4], fx: true },
-      { mod: cleave, track: withWeapon(cleave.act.poses, { weapon: "greatsword", two: true }), color: "hex", windup: 0.75, reach: 64, arc: 1.3, dmg: 28, lunge: 60, cd: [1.2, 1.8], fx: true, slam: 84 },
+      { mod: double, track: withWeapon(double.act.poses, { weapon: "greatsword", two: true }), color: "gold", windup: 0.32, reach: 58, arc: 1.9, dmg: 14, lunge: 90, cd: [0.9, 1.4], fx: true, chain: true },
+      { mod: cleave, track: withWeapon(cleave.act.poses, { weapon: "greatsword", two: true }), color: "hex", windup: 0.75, reach: 64, arc: 1.3, dmg: 28, lunge: 60, cd: [1.2, 1.8], fx: true, slam: 84, next: 3 },
+      { mod: spin, track: withWeapon(spin.act.poses, { weapon: "greatsword", two: true }), color: "hex", windup: 0.45, reach: 60, arc: 7, dmg: 20, cd: [1, 1.6], fx: true, close: 46, chain: true },
       { mod: spin, track: withWeapon(spin.act.poses, { weapon: "greatsword", two: true }), color: "hex", windup: 0.65, reach: 60, arc: 7, dmg: 20, cd: [1, 1.6], fx: true, close: 46 },
+      // four gold strokes in a row: the duel
+      { mod: slash, track: withWeapon(slash.act.poses, { weapon: "greatsword", two: true }), color: "gold", windup: 0.45, reach: 58, arc: 1.9, dmg: 13, lunge: 90, cd: [1, 1.5], fx: true, next: 6 },
+      { mod: double, track: withWeapon(double.act.poses, { weapon: "greatsword", two: true }), color: "gold", windup: 0.32, reach: 58, arc: 1.9, dmg: 12, lunge: 80, cd: [1, 1.5], fx: true, next: 7, chain: true },
+      { mod: slash, track: withWeapon(slash.act.poses, { weapon: "greatsword", two: true }), color: "gold", windup: 0.3, reach: 58, arc: 1.9, dmg: 13, lunge: 80, cd: [1, 1.5], fx: true, next: 8, chain: true },
+      { mod: cleave, track: withWeapon(cleave.act.poses, { weapon: "greatsword", two: true }), color: "gold", windup: 0.4, reach: 62, arc: 1.3, dmg: 22, lunge: 60, cd: [1.2, 1.8], fx: true, slam: 70, chain: true },
+      // pillars of fire under your feet
+      { kind: "pillar", color: "hex", windup: 0.8, dmg: 22, count: 3, gap: 0.35, radius: 24, cd: [2, 3] },
     ],
   },
 };
@@ -96,6 +149,9 @@ export class Enemy {
     this.t += dt;
     this.flash = Math.max(0, this.flash - dt);
     this.shownBar = Math.max(0, this.shownBar - dt);
+    // the stance comes back after a moment without being hit
+    this.poiseT = (this.poiseT ?? 0) + dt;
+    if (this.poiseT > 1.6) this.poise = this.T.poise;
     const p = w.player, dx = p.x - this.x, dy = p.y - this.y, dist = Math.hypot(dx, dy), toP = Math.atan2(dy, dx);
     // knockback
     if (this.vx || this.vy) {
@@ -156,15 +212,15 @@ export class Enemy {
     this.curPose = moving ? poseAt(tr, this.walkT % 0.5) : T.idle;
     // pick an attack
     if (this.cd <= 0 && sight && (T.boss || w.tokens > 0)) {
-      const options = T.attacks.filter((a) => (a.close ? dist < a.close + 10 : dist < (a.kind === "burst" ? T.range : a.reach + 14)));
+      const options = T.attacks.filter((a) => !a.chain && (a.far ? dist < a.far && dist > 50 : a.close ? dist < a.close + 10 : dist < (a.kind === "burst" || a.kind === "lob" || a.kind === "pillar" ? T.range + (a.kind === "pillar" ? 160 : 0) : a.reach + 14)));
       if (options.length) {
         const a = options[Math.floor(Math.random() * options.length)];
         this.startAttack(a, w);
       }
     }
   }
-  startAttack(a, w) {
-    if (!this.T.boss) { w.tokens--; this.token = true; }
+  startAttack(a, w, chained = false) {
+    if (!this.T.boss && !chained) { w.tokens--; this.token = true; }
     this.atk = { a, tau: -a.windup, hit: false, shots: 0, glint: false, lastX: 0, att: { dmg: Math.round(a.dmg * this.dmgScale), color: a.color } };
     this.state = "windup";
     this.t = 0;
@@ -179,6 +235,8 @@ export class Enemy {
     if (tau < -0.22) this.face = turnToward(this.face, toP, dt * 6); // lock in just before the strike
     if (!A.glint && tau > -0.24) { A.glint = true; }
     if (a.kind === "burst") return this.updateBurst(dt, w, A, toP);
+    if (a.kind === "lob") return this.updateLob(dt, w, A);
+    if (a.kind === "pillar") return this.updatePillar(dt, w, A);
     const track = a.track, t0 = track[0][0];
     // stretch the act's wind-up over the telegraph, then play the blow at full speed
     const s = tau < 0 ? t0 + ((tau + a.windup) / a.windup) * (0 - t0) : tau;
@@ -225,33 +283,81 @@ export class Enemy {
     if (spots.some(inside)) p.receive(w, this.atk.att, this);
   }
   endAttack(w, a) {
-    this.releaseToken(w);
-    if (a.next !== undefined && this.state !== "hurt") {
-      this.startAttack(this.T.attacks[a.next], w);
+    if (a.next !== undefined && this.state !== "hurt" && w.player.state !== "dead") {
+      // the string goes on: same token, next blow, its own telegraph
+      this.startAttack(this.T.attacks[a.next], w, true);
       this.atk.tau = -this.T.attacks[a.next].windup;
       return;
     }
+    this.releaseToken(w);
     this.state = "chase";
     this.t = 0;
     this.cd = a.cd[0] + Math.random() * (a.cd[1] - a.cd[0]);
   }
   updateBurst(dt, w, A, toP) {
-    const a = A.a;
-    this.curPose = A.tau < 0 ? { ...this.T.idle, crouch: 4, fx: 15, fy: -25, lean: -2 } : { ...this.T.idle, fx: 17, fy: -25 };
+    const a = A.a, caster = this.T.idle.weapon === "staff";
+    if (caster) {
+      // the Seer raises the staff while the spell gathers, then thrusts it forward
+      this.curPose = A.tau < 0 ? { ...this.T.idle, crouch: 4, fx: 10, fy: -30, sa: -1.5, lean: -3 } : { ...this.T.idle, fx: 18, fy: -24, sa: -0.2, lean: 3 };
+      if (!A.charge) {
+        A.charge = w.spawnFx(runeCircle, { x: this.x, y: this.y, palette: a.color === "gold" ? FXPAL.seal : FXPAL.hex }, this.y - 6, { follow: () => [this.x, this.y], dy: -6 });
+      }
+    } else this.curPose = A.tau < 0 ? { ...this.T.idle, crouch: 4, fx: 15, fy: -25, lean: -2 } : { ...this.T.idle, fx: 17, fy: -25 };
     if (A.tau >= 0) {
       this.state = "strike";
+      if (A.charge) { A.charge.fx.stop?.(); A.charge = null; }
       const k = Math.floor(A.tau / a.gap);
       while (A.shots <= k && A.shots < a.shots) {
         A.shots++;
-        const mx = this.x + Math.cos(this.face) * 16, my = this.y + Math.sin(this.face) * 6;
-        const bolt = new Bolt(mx, my, this.face + (Math.random() - 0.5) * 0.12, a.speed, Math.round(a.dmg * this.dmgScale), a.color, this);
-        bolt.z = this.h;
-        w.projectiles.push(bolt);
-        w.spawnFx(muzzle, { x: mx, y: my, flip: Math.cos(this.face) < 0, angle: Math.cos(this.face) < 0 ? this.face + Math.PI : this.face, palette: FXPAL.seal, height: 0 }, my + 4);
-        sfx("shot");
-        this.vx -= Math.cos(this.face) * 20; this.vy -= Math.sin(this.face) * 20;
+        let mx = this.x + Math.cos(this.face) * 16, my = this.y + Math.sin(this.face) * 6;
+        // hugging a wall: fire from the body, not from a muzzle that's already inside (or past) the stone
+        if (!w.level.sight(this.x, this.y, mx, my)) { mx = this.x; my = this.y; }
+        const n = a.fan ?? 1;
+        for (let i = 0; i < n; i++) {
+          const off = n > 1 ? (i - (n - 1) / 2) * (a.spread / (n - 1)) : (Math.random() - 0.5) * 0.12;
+          const bolt = new Bolt(mx, my, this.face + off, a.speed, Math.round(a.dmg * this.dmgScale), a.color, this, { spell: a.spell, homing: a.homing, life: a.life, size: a.size });
+          bolt.z = this.h;
+          w.projectiles.push(bolt);
+        }
+        if (!caster) w.spawnFx(a.muzzle === "shotgun" ? muzzleShotgun : muzzle, { x: mx, y: my, flip: Math.cos(this.face) < 0, angle: Math.cos(this.face) < 0 ? this.face + Math.PI : this.face, palette: FXPAL.seal, height: 0 }, my + 4);
+        sfx(caster ? "skill" : "shot");
+        this.vx -= Math.cos(this.face) * (a.fan ? 60 : 20); this.vy -= Math.sin(this.face) * (a.fan ? 60 : 20);
       }
       if (A.tau > a.gap * a.shots + 0.35) this.endAttack(w, a);
+    }
+  }
+  /** A grenade: thrown at where you stand when it leaves the hand. */
+  updateLob(dt, w, A) {
+    const a = A.a, p = w.player;
+    this.curPose = A.tau < 0 ? { ...this.T.idle, crouch: 3, fx: -4, fy: -32, lean: -4 } : { ...this.T.idle, fx: 20, fy: -26, lean: 4 };
+    if (A.tau >= 0 && !A.thrown) {
+      A.thrown = true;
+      this.state = "strike";
+      w.projectiles.push(new Lob(this.x, this.y - 2, p.x, p.y, a.flight, Math.round(a.dmg * this.dmgScale), a.blast, this));
+      sfx("swing", 1);
+    }
+    if (A.tau > 0.45) this.endAttack(w, a);
+  }
+  /** The Warden's fire: pillars erupt one after another where you stand. */
+  updatePillar(dt, w, A) {
+    const a = A.a, p = w.player;
+    this.curPose = A.tau < 0 ? { ...this.T.idle, crouch: 6, fy: -30, sa: -1.6, lean: -2 } : { ...this.T.idle, crouch: 8, fy: -8, sa: 1.4, lean: 6 };
+    if (A.tau >= 0) {
+      this.state = "strike";
+      A.n ??= 0;
+      while (A.n < a.count && A.tau >= A.n * a.gap) {
+        A.n++;
+        // each pillar aims at where you are now, a little ahead of where you're going
+        const tx = p.x + p.vx * 0.25, ty = p.y + p.vy * 0.25, dmg = Math.round(a.dmg * this.dmgScale), att = { dmg, color: "hex" };
+        w.spawnFx(flamePillar, { x: tx, y: ty, size: 0.55, light: 0.45 }, ty + 2);
+        w.later(0.5, () => {
+          w.shake(4); sfx("hit", true);
+          const q = w.player, spots = [[q.x, q.y]];
+          if (q.state === "dash" && q.dashAge <= 0.24 && q.dashFrom) spots.push(q.dashFrom);
+          if (spots.some(([x, y]) => Math.hypot(x - tx, (y - ty) * 1.3) < a.radius)) q.receive(w, { ...att }, { x: tx, y: ty - 1 });
+        });
+      }
+      if (A.tau > a.count * a.gap + 0.5) this.endAttack(w, a);
     }
   }
 
@@ -269,15 +375,24 @@ export class Enemy {
       this.daze += h.daze;
       if (this.daze >= this.T.dazeMax) return this.staggerStart(w);
     }
-    const armored = this.T.armor && (this.state === "windup" || this.state === "strike") && !h.heavy;
-    const kn = (armored ? 0.15 : 1) * h.knock * (this.T.boss ? 0.3 : 1);
+    // the stance (poise, hidden): every blow chips it, heavy ones twice as much. While it holds, the hit lands
+    // but doesn't stop what the Hexborn is doing; when it breaks, the blow interrupts and the stance comes back whole
+    this.poiseT = 0;
+    this.poise = (this.poise ?? this.T.poise) - dmg * (h.heavy ? 1.8 : 1);
+    const holds = !staggered && this.poise > 0;
+    const kn = (holds ? 0.12 : 1) * h.knock * (this.T.boss ? 0.3 : 1);
     this.vx += Math.cos(h.dir) * kn; this.vy += Math.sin(h.dir) * kn;
-    if (!armored && !staggered && (this.T.interrupt || h.heavy || this.state === "chase")) {
-      if (this.state === "windup" || this.state === "strike") this.releaseToken(w);
+    if (holds) { w.spawnFx(hitSpark, { x: this.x, y: this.y, palette: FXPAL.hex, height: 26 }, this.y + 2); return; }
+    if (!staggered) {
+      this.poise = this.T.poise;
+      if (this.state === "windup" || this.state === "strike") { this.releaseToken(w); this.dropAttackFx(); }
       this.state = "hurt"; this.t = 0;
     }
   }
+  /** An attack cut short: whatever it had summoned (a rune circle) goes. */
+  dropAttackFx() { if (this.atk?.charge) { this.atk.charge.fx.stop?.(); this.atk.charge = null; } }
   parried(w, att, by) {
+    this.dropAttackFx();
     this.daze += this.T.boss ? 60 : 40;
     this.flash = 0.12;
     this.shownBar = 2.5;
@@ -289,6 +404,7 @@ export class Enemy {
   }
   staggerStart(w) {
     this.releaseToken(w);
+    this.dropAttackFx();
     this.state = "stagger"; this.t = 0;
     this.daze = this.T.dazeMax;
     sfx("stagger");
@@ -298,6 +414,7 @@ export class Enemy {
     this.stun = w.spawnFx(stunned, { x: this.x, y: this.y - 40, palette: RAMPS.seal.slice(0, 7), birds: ["#1a1422", "#ff3d7f", "#ffd0df", "#ffffff"], seed: this.id }, this.y + 1, { follow: () => [this.x, this.y - 40], dy: 41 });
   }
   die(w, h) {
+    this.dropAttackFx();
     this.alive = false;
     this.gone = true;
     this.releaseToken(w);
@@ -325,20 +442,6 @@ export class Enemy {
       return;
     }
     rd.shadow(this.x, this.y, this.T.boss ? 12 : 9, 3);
-    // the telegraph on the floor: a fan in the attack's colour that fills as the strike nears
-    if ((this.state === "windup" || this.state === "strike") && this.atk?.a.kind !== "burst") {
-      const a = this.atk.a, u = Math.min(1, (this.atk.tau + a.windup) / a.windup), col = a.color === "gold" ? GOLD : HEXC;
-      if (this.atk.tau > 0.12) return;
-      const reach = a.slam ?? a.reach, cx = a.slam ? this.x + Math.cos(this.face) * 30 : this.x, cy = a.slam ? this.y + Math.sin(this.face) * 30 : this.y;
-      const half = a.slam ? Math.PI : Math.min(Math.PI, a.arc / 2);
-      for (let r = 4; r <= reach; r += 1)
-        for (let k = -half; k <= half; k += 1.2 / Math.max(6, r)) {
-          const ang = (a.slam ? 0 : this.face) + k, px = cx + Math.cos(ang) * r, py = cy + Math.sin(ang) * r * 0.55;
-          const edge = r > reach - 1.5 || Math.abs(Math.abs(k) - half) < 0.06;
-          if (edge) { rd.put(px, py, col, 0.5 + u * 0.5); rd.light(px, py, col, 0.25 + u * 0.4); }
-          else if (r < reach * u) rd.put(px, py, col, 0.12 + u * 0.18);
-        }
-    }
   }
   draw(rd, w) {
     if (!this.alive) return;
@@ -356,6 +459,13 @@ export class Enemy {
     const alpha = this.state === "spawn" ? Math.min(1, this.t / (AGGRO.spawn * 0.85)) : 1;
     const tint = w.timeStop > 0 ? [R.stone[7], 0.65] : this.slowT > 0 ? [R.aether[5], 0.3] : null;
     drawBody(rd, q, this.x, this.y, this.T.skin, { flash, outline, outlineK, alpha, tint });
+    if (this.state === "windup" || (this.state === "strike" && this.atk.tau < 0.06)) {
+      // the warning is a glow, not a zone: gold you may parry, magenta you must dodge. It swells as the blow nears
+      const a = this.atk.a, col = a.color === "gold" ? GOLD : HEXC, u = Math.min(1, Math.max(0, (this.atk.tau + a.windup) / a.windup));
+      const p = rd.p; p.reset(); p.place(0, 0);
+      p.glow(this.x, this.y - 20, 14 + u * 10, col, 0.25 + u * 0.55);
+      for (let i = 0; i < 3; i++) rd.light(this.x, this.y - 6 - i * 12, col, 0.3 + u * 0.5);
+    }
     if ((this.state === "windup") && this.atk.tau > -0.26 && this.atk.tau < -0.1) {
       const p = rd.p; p.reset(); p.place(0, 0);
       const col = this.atk.a.color === "gold" ? GOLD : HEXC;
@@ -384,17 +494,75 @@ export class Enemy {
 }
 
 // ------------------------------------------------------------ bolts (gold: parry sends them back)
+/**
+ * Move a projectile by (dx, dy) in 2 px steps, stopping at the last free point before a wall, a pillar, a closed
+ * door or ground higher than it flies. Returns true if it hit something.
+ */
+export function sweepMove(o, dx, dy, level, z = 0) {
+  const n = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 2)), sx = dx / n, sy = dy / n;
+  const blocked = (x, y) => level.solidAt(x, y) || level.heightAt(x, y) > z + 6;
+  for (let i = 0; i < n; i++) {
+    const nx = o.x + sx, ny = o.y + sy;
+    if (blocked(nx, ny) || (blocked(nx, o.y) && blocked(o.x, ny))) return true;
+    o.x = nx; o.y = ny;
+  }
+  return false;
+}
+/** A shot dying on a wall: a spark where it struck, at the height it flies, so you see it stop. */
+export function wallSpark(w, o, palette) {
+  w.spawnFx(hitSpark, { x: o.x, y: o.y, palette, height: 22, flip: Math.cos(o.a) < 0 }, o.y + 1, { z: o.z ?? 0 });
+}
+
+/** A grenade in a high arc; it bursts where it lands. Magenta: it can only be dodged. */
+export class Lob {
+  constructor(x, y, tx, ty, flight, dmg, blast, owner) { Object.assign(this, { x0: x, y0: y, x, y, tx, ty, flight, dmg, blast, owner, t: 0, dead: false, z: 0 }); }
+  update(dt, w) {
+    if (!dt) return;
+    this.t += dt;
+    const u = Math.min(1, this.t / this.flight);
+    this.x = this.x0 + (this.tx - this.x0) * u; this.y = this.y0 + (this.ty - this.y0) * u;
+    this.lift = Math.sin(u * Math.PI) * 46 + 14 * (1 - u);
+    if (u < 1) return;
+    this.dead = true;
+    w.spawnFx(smallExplosion, { x: this.x, y: this.y, size: 0.45 }, this.y + 2);
+    w.shake(5); sfx("hit", true);
+    const p = w.player, spots = [[p.x, p.y]];
+    if (p.state === "dash" && p.dashAge <= 0.24 && p.dashFrom) spots.push(p.dashFrom);
+    if (spots.some(([x, y]) => Math.hypot(x - this.x, (y - this.y) * 1.3) < this.blast)) p.receive(w, { dmg: this.dmg, color: "hex" }, { x: this.x, y: this.y - 1 });
+  }
+  draw(rd) {
+    const y = this.y - this.lift, blink = Math.floor(this.t * 16) % 2;
+    rd.shadow(this.x, this.y, 3, 1, 0.4);
+    for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) if (i * i + j * j <= 5) rd.put(this.x + i, y + j, i + j < -1 ? R.stone[7] : R.stone[4]);
+    rd.put(this.x + 1, y - 3, blink ? C.osso : HEXC); rd.light(this.x + 1, y - 3, HEXC, 0.6);
+  }
+}
+
+// spells as projectiles: the in-flight pixelfx loops, and how high above the floor their middle sits
+const SPELLS = {
+  ice: { mod: iceLance, o: { length: 24 }, lift: 0, hitFx: snowBurst, hitO: { count: 5 } },
+  fire: { mod: fireball, o: {}, lift: 0, hitFx: smallExplosion, hitO: { size: 0.35 } },
+  void: { mod: voidOrb, o: {}, lift: 62, hitFx: null },
+};
 export class Bolt {
-  constructor(x, y, a, speed, dmg, color, owner) {
-    Object.assign(this, { x, y, a, speed, dmg, color, owner, t: 0, dead: false, mine: false, trail: [] });
+  constructor(x, y, a, speed, dmg, color, owner, o = {}) {
+    Object.assign(this, { x, y, a, speed, dmg, color, owner, t: 0, dead: false, mine: false, trail: [], homing: o.homing ?? 0, life: o.life ?? 2.5, size: o.size ?? 1 });
+    if (o.spell) { this.spell = SPELLS[o.spell]; this.vfx = createFx(this.spell.mod, { ...this.spell.o, seed: (Math.random() * 99) | 0 }); }
   }
   update(dt, w) {
     this.t += dt;
+    this.vfx?.update(dt);
+    // a homing orb leans toward Wren (not once it's been parried back)
+    if (this.homing && !this.mine && w.player.alive) {
+      const want = Math.atan2(w.player.y - this.y, w.player.x - this.x);
+      this.a = turnToward(this.a, want, this.homing * dt);
+    }
     this.trail.push([this.x, this.y]);
     if (this.trail.length > 6) this.trail.shift();
-    this.x += Math.cos(this.a) * this.speed * dt;
-    this.y += Math.sin(this.a) * this.speed * dt;
-    if (w.level.solidAt(this.x, this.y) || w.level.heightAt(this.x, this.y) > (this.z ?? 0) + 6 || this.t > 2.5) { this.dead = true; return; }
+    // swept in 2 px steps, corners included: a shot never slips between two wall tiles that touch diagonally
+    const hit = sweepMove(this, Math.cos(this.a) * this.speed * dt, Math.sin(this.a) * this.speed * dt, w.level, this.z ?? 0);
+    if (hit) { this.dead = true; this.burst(w); wallSpark(w, this, this.mine ? FXPAL.aether : this.color === "gold" ? FXPAL.seal : FXPAL.hex); return; }
+    if (this.t > this.life) { this.dead = true; this.burst(w); return; }
     if (this.mine) {
       for (const e of w.enemies)
         if (e.alive && !e.spawning && Math.hypot(e.x - this.x, e.y - this.y) < e.r + 8) {
@@ -406,10 +574,15 @@ export class Bolt {
       return;
     }
     const p = w.player;
-    if (Math.hypot(p.x - this.x, p.y - this.y) < p.r + 5) {
+    if (Math.hypot(p.x - this.x, p.y - this.y) < p.r + 5 + this.size * 2) {
       const res = p.receive(w, { dmg: this.dmg, color: this.color, bolt: this }, this);
-      if (res !== "dodge" && res !== "miss" && res !== "parry") this.dead = true;
+      if (res !== "dodge" && res !== "miss" && res !== "parry") { this.dead = true; this.burst(w); }
     }
+  }
+  /** Where a spell ends: its own little explosion. */
+  burst(w) {
+    const S = this.spell;
+    if (S?.hitFx) w.spawnFx(S.hitFx, { x: this.x, y: this.y, flip: Math.cos(this.a) < 0, ...(S.hitO ?? {}) }, this.y + 1, { z: this.z ?? 0 });
   }
   parried(w, att, by) {
     // back where it came from, faster and on our side
@@ -420,6 +593,15 @@ export class Bolt {
     this.color = "aether";
   }
   draw(rd) {
+    if (this.vfx) {
+      // the spell itself, turned along its flight
+      const left = Math.cos(this.a) < 0, o = this.vfx.options;
+      o.x = this.x; o.y = this.y - 22 + this.spell.lift; o.flip = left; o.angle = left ? this.a + Math.PI : this.a;
+      this.vfx.draw(rd.frame);
+      rd.shadow(this.x, this.y, 2 + this.size, 1, 0.3);
+      if (this.mine) { const p = rd.p; p.reset(); p.place(0, 0); p.glow(this.x, this.y - 22, 8, R.aether[5], 0.7); }
+      return;
+    }
     const h = 22, col = this.mine ? R.aether[5] : this.color === "gold" ? GOLD : HEXC, hot = this.mine ? R.aether[7] : this.color === "gold" ? R.seal[6] : R.hex[6];
     for (let i = 0; i < this.trail.length; i++) {
       const [x, y] = this.trail[i], k = (i + 1) / this.trail.length;

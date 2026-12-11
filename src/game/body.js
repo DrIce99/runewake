@@ -1,6 +1,8 @@
 // Characters are pixelfx's 3D skeleton, recoloured per skin. yaw turns the whole body toward where it is aiming:
 // down the screen it faces you, up the screen it shows its back. That is the 2.5D: one rig, every direction.
-import { posed, DUMMY_PAL, hex } from "../../vendor/pixelfx/core/index.js";
+import { posed, DUMMY_PAL, hex, setWeaponOblique } from "../../vendor/pixelfx/core/index.js";
+// the camera looks down at the floor: weapons pointing at it slide down the screen instead of vanishing
+setWeaponOblique(0.6);
 import { addLight } from "../engine/renderer.js";
 
 const N = (h) => hex(h) >>> 0;
@@ -310,6 +312,9 @@ export const OUTFITS = {
   // a hooded marksman in old leather
   gunner: hexOutfit({ steel: { hi: "#fff3c9", a: "#ddd8ea", b: "#8c86ad", d: "#4a4566", dark: "#2b2742", darkD: "#140f22", gold: "#f2b63d", goldD: "#9a6018" }, glowSteel: 0,
     regions: { hair: R4("#9a6018", "#5c3510", "#3a2410", "#2a1606"), skin: MASK, coat: R4("#7a4f3c", "#5e3b31", "#452a26", "#2e1b1c"), belt: R4("#f2b63d", "#d08e24", "#9a6018", "#5c3510"), bracer: HEX, glove: DARK, legs: DARK, boots: MASK } }),
+  // the Seer: a long hooded robe, hex runes stitched down the front, a staff of dark crystal
+  mistico: hexOutfit({ steel: { ...hexSteel, dark: "#2b2742", darkD: "#140f22" }, glowSteel: 0.35, glowRegions: ["bracer", "belt"],
+    regions: { hair: R4("#4a4566", "#38334f", "#2b2742", "#1c1730"), skin: MASK, coat: R4("#38334f", "#2b2742", "#1c1730", "#140f22"), belt: HEX, bracer: HEX, glove: DARK, legs: R4("#2b2742", "#1c1730", "#140f22", "#0b0815"), boots: DARK } }),
   // the Warden: gold-crowned bone armour, older than the city
   warden: hexOutfit({ steel: { ...hexSteel, gold: "#f2b63d", goldD: "#9a6018" }, glowSteel: 0.3, glowRegions: ["bracer", "belt"],
     regions: { hair: R4("#ffd97a", "#f2b63d", "#9a6018", "#5c3510"), skin: MASK, coat: R4("#efe6d8", "#cfc2b2", "#9d8f86", "#5e5466"), belt: HEX, bracer: R4("#ffd97a", "#f2b63d", "#9a6018", "#5c3510"), glove: DARK, legs: R4("#4a4566", "#38334f", "#2b2742", "#1c1730"), boots: R4("#d08e24", "#9a6018", "#5c3510", "#2a1606") } }),

@@ -18,8 +18,9 @@ Base presa da Zenless Zone Zero, tutto rimappabile da **Comandi e impostazioni**
 | WASD / frecce | muoversi |
 | Clic sinistro | combo in quattro colpi |
 | Clic destro / Shift | schivata (annulla il recupero; senza direzione è un passo indietro). Tenuta premuta: corsa, che finisce quando ti fermi o alla schivata successiva |
-| Spazio | parata |
+| Spazio | parata. Parata, abilità e suprema interrompono all'istante qualsiasi attacco in corso |
 | E | Lancia d'etere (40 Etere) |
+| R | cambia arma (anche a metà combo: la nuova arma continua l'attacco) |
 | Q | Rintocco (Flusso pieno) |
 | Clic rotella | aggancio bersaglio, in mira "Movimento e aggancio" (rotella: cambia bersaglio) |
 | F | interagire |
@@ -35,6 +36,24 @@ Base presa da Zenless Zone Zero, tutto rimappabile da **Comandi e impostazioni**
 
 Ogni scorciatoia apre il suo menu da qualsiasi punto e lo richiude se è già aperto. In **Comandi e impostazioni > Gioco**:
 volume, intensità degli scossoni, numeri del danno, pausa automatica quando la finestra perde il focus, ombre dinamiche.
+
+**Armi.** Otto armi, ognuna col suo moveset (combo, attacchi caricati, contrattacchi) che si sblocca col livello
+dell'arma, che sale con i colpi messi a segno: spada, spadone, pugnali gemelli, lancia, falce, martello, staffa d'etere
+(dardi, sfere, raggio) e arco (frecce, freccia perforante, pioggia). Si trovano nel Pozzo, nell'Arena e una in città;
+due si portano addosso, R le scambia. Un'arma che hai già diventa esperienza.
+
+**Attacco caricato.** Tieni premuto l'attacco: dopo il colpo Wren carica, rilascia per colpire (tre livelli, a carica
+piena critico). Si sceglie nella scheda *Caricato*.
+
+**Stance.** Nemici e Wren hanno una stance nascosta: finché regge, i colpi fanno danno senza interrompere l'azione.
+Quella di Wren dipende dall'arma (il martello regge tantissimo, i pugnali quasi niente). Abilità e supreme danno i-frame.
+Gli attacchi nemici si annunciano con un bagliore: oro si può parare, magenta va schivato.
+
+**Abilità passive.** Posture runiche (ogni pressione di E cambia il tipo di attacco: Taglio per il danno, Impatto per
+lo stordimento, Eco per Etere e Flusso) e Mantello d'etere (acceso consuma Etere e riduce i danni subiti del 40%).
+
+**Contrattacco.** Dopo una schivata perfetta o una parata il prossimo attacco è il contrattacco, che si sceglie nella
+scheda *Contrattacco* dell'equipaggiamento: Vortice, Stoccata, Montante stordente, Tempesta di lame, Frustata, Sisma.
 
 **Mappa.** La minimappa in alto a destra segue Wren; M apre la mappa intera, inquadrata su ciò che hai esplorato.
 Si scopre solo ciò che Wren vede: raggio di 9 tile, i muri fermano la vista. Nel Pozzo le sale ancora da liberare

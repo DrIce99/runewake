@@ -69,6 +69,7 @@ function hostileMask(world) {
 /** Points of interest: exits, stairs, doors, people. Only shown once their tile has been seen. */
 function marks(world) {
   const L = world.level, out = [];
+  for (const pk of world.pickups) if (pk.weapon) out.push({ x: pk.x, y: pk.y, c: COL.mark });
   for (const it of world.interactables) out.push({ x: it.x, y: it.y, c: /Scendi|Risali|Torna|città/.test(it.label ?? "") ? COL.exit : COL.mark });
   return out.filter((m) => { const tx = Math.floor(m.x / T), ty = Math.floor(m.y / T); return L.seen?.[ty * L.w + tx]; });
 }

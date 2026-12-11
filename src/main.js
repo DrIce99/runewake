@@ -12,11 +12,13 @@ import * as levelUpFx from "../vendor/pixelfx/fx/ui/level-up.js";
 import { RAMPS } from "./palette.js";
 import { SKIN_KEY, loadSkin, saveSkin, normalizeSkin, DEFAULT_SKIN } from "./game/skin.js";
 import { UI } from "./ui.js";
+import { WEAPONS, WEAPON_MAX, wxpFor, equipped, migrateWeapons, newWeapon } from "./game/weapons.js";
 
 const SAVE_KEY = "runewake-save-v1";
 const SETTINGS_KEY = "runewake-settings-v1";
 const fresh = () => ({ fragments: [], shards: 0, bestWave: 0, deepest: 0, started: false, runSeed: (Math.random() * 1e6) | 0,
-  level: 1, xp: 0, loadout: structuredClone(DEFAULT_LOADOUT), owned: ["lancia", "rintocco"] });
+  level: 1, xp: 0, loadout: structuredClone(DEFAULT_LOADOUT), owned: ["lancia", "rintocco"],
+  weapons: { spada: newWeapon("spada") }, equip: { main: "spada", alt: null }, found: {} });
 
 class Game {
   constructor() {
@@ -51,7 +53,12 @@ class Game {
   }
 
   load() {
-    try { return { ...fresh(), ...JSON.parse(localStorage.getItem(SAVE_KEY) ?? "{}") }; } catch { return fresh(); }
+    try {
+      const s = { ...fresh(), ...JSON.parse(localStorage.getItem(SAVE_KEY) ?? "{}") };
+      s.loadout = { ...structuredClone(DEFAULT_LOADOUT), ...s.loadout }; // older saves: no counter chosen yet
+      s.found ??= {};
+      return migrateWeapons(s); // older saves: the sword becomes an item, with the level and moves it had
+    } catch { return fresh(); }
   }
   /** Wear a skin (null: back to Wren as designed) and remember it. */
   setSkin(spec) {
@@ -72,6 +79,40 @@ class Game {
       s.level++;
       this.levelUp();
     }
+    this.persist();
+  }
+  /** Experience for the weapon in hand: every blow that lands. New moves of its moveset unlock with its level. */
+  gainWeaponXP(n) {
+    const e = equipped(this.save), st = e.st;
+    if (st.level >= WEAPON_MAX) return;
+    st.xp += n;
+    let up = false;
+    while (st.level < WEAPON_MAX && st.xp >= wxpFor(st.level)) {
+      st.xp -= wxpFor(st.level);
+      st.level++;
+      up = true;
+      const d = e.def, news = [...Object.values(d.combo), ...Object.values(d.charged), ...Object.values(d.counter)].filter((m) => m.unlock === st.level).map((m) => m.name);
+      sfx("wave");
+      this.ui.banner(`${d.name}: livello ${st.level}`, news.length ? `Nuova mossa: ${news.join(", ")}` : "L'arma ti obbedisce meglio");
+    }
+    if (up) this.persist();
+  }
+  /** A weapon picked up. A new one goes in the second slot if it's free; one you already have becomes experience. */
+  giveWeapon(id) {
+    const sv = this.save, d = WEAPONS[id];
+    if (!d) return;
+    if (sv.weapons[id]) {
+      const st = sv.weapons[id], bonus = Math.round(wxpFor(st.level) * 0.6);
+      const was = sv.equip.main;
+      sv.equip.main = id; this.gainWeaponXP(bonus); sv.equip.main = was;
+      this.ui.banner(d.name, `Già tua: +${bonus} esperienza dell'arma`);
+    } else {
+      sv.weapons[id] = newWeapon(id);
+      if (!sv.equip.alt) sv.equip.alt = id;
+      const key = this.ui.key("swap");
+      this.ui.banner(`Nuova arma: ${d.name}`, sv.equip.alt === id ? `Seconda arma: ${key} per impugnarla` : "Equipaggiala dall'equipaggiamento");
+    }
+    sfx("wave");
     this.persist();
   }
   levelUp() {
@@ -179,6 +220,7 @@ class Game {
     if (prev && prev.alive && this.state === "play") { p.hp = prev.hp; p.aether = prev.aether; p.flux = prev.flux; }
     w.player = p;
     w.snapCamera();
+    scene.onEnter?.(w);
     this.world = w;
     this.ui.boss(null);
     this.ui.combo(0);

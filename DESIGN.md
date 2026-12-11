@@ -55,7 +55,7 @@ mouse compreso), salvati nel browser.
 |---|---|---|
 | Combo | Clic sinistro | 4 colpi con buffer d'input 0.3 s |
 | Schivata | Clic destro / Shift sinistro | invulnerabile 0.3 s, annulla il recupero; senza direzione è un passo indietro. Tenuta: corsa (336 px/s contro 96, falcata 1.75x, la camera anticipa), finisce fermandosi o con la schivata successiva; attaccare in corsa fa l'affondo |
-| Parata | Spazio | finestra 0.2 s, poi 0.25 s scoperto |
+| Parata | Spazio | finestra 0.2 s, poi 0.25 s scoperto. Parata, abilità e suprema tagliano subito qualsiasi attacco (non un incantesimo già avviato) |
 | Abilità | E | Lancia d'etere, costa 40 Etere |
 | Suprema | Q | Rintocco, richiede Flusso pieno |
 | Aggancio | Clic rotella | solo in mira "Movimento e aggancio"; la rotella cambia bersaglio |
@@ -120,25 +120,64 @@ edifici, NPC e personaggi stanno tutti nello stesso spazio.
 - Il vento sugli accessori (sciarpa, coda, falde): ogni catena ha fase casuale e frequenza ~1/sqrt(lunghezza), con un
   piccolo scarto casuale, e la raffica scende lungo la catena; non oscillano mai all'unisono.
 
-## Armi e moveset (prossima tappa)
+## Armi e moveset
 
-L'arma esce dalla skin e diventa un oggetto.
-- Ogni arma ha il suo moveset: spada (le mosse attuali), spadone, pugnali, lancia, falce, martello, ma anche armi a
-  distanza e da incanto: **staffa** (combo di proiettili di etere, la carica è un'area), **arco** (colpi rapidi, il
-  colpo pesante si carica tenendo premuto, schivata con salto indietro e tiro), più avanti guanti e catene.
-- Le armi si trovano in giro: forzieri del dungeon, ricompense delle ondate, il Custode come drop garantito, alcune in vendita alla Forgia.
-- Equipaggiamento: un'arma principale e una di riserva, cambio rapido (tasto dedicato, con una mossa di scambio
-  che ZZZ usa come assist: chi cambia arma in mezzo a una combo fa un colpo di raccordo).
-- Ogni arma ha il suo livello: l'esperienza delle combo usate con lei sblocca nuove mosse del suo moveset, che si
-  personalizza nella Forgia come oggi (la combo da 4 colpi diventa per arma).
-- Dati: `src/game/weapons.js` con { id, nome, rig weapon, moveset: [id mosse], dashAttack, counter, scaling }, le mosse
-  in `moves.js` col campo `weapon`. Il salvataggio passa da `loadout` unico a `weapons: { id: { xp, loadout } }`.
+`src/game/weapons.js`. Ogni arma: statistiche (danno, velocità, stordimento, portata, critico, Etere), il modo in cui
+si porta a riposo, e tre tabelle di mosse (combo, caricati, contrattacchi) più l'affondo in corsa. Le mosse corpo a
+corpo sono gli act di pixelfx con l'arma in mano; staffa e arco sparano (`hit.shot`: numero, apertura, velocità,
+portata, perforante, esplosione). La staffa è una patch del rig di pixelfx; l'arco usa tracce fatte a mano.
+- Livello dell'arma 1-10, esperienza = colpi a segno (`wxpFor`). Le mosse si sbloccano col livello dell'arma; abilità e
+  supreme col livello di Wren.
+- Salvataggio: `weapons: { id: { xp, level, combo, charged, counter } }`, `equip: { main, alt }`. I salvataggi vecchi
+  diventano una spada col livello di Wren e la combo che avevano.
+- Dove: città (la lancia, nell'angolo più lontano), Pozzo (pugnali, falce, staffa; spadone dal piano 3: 12% per sala,
+  sempre nella sala delle scale dei piani pari), Arena (arco all'ondata 3, martello alla 6, poi ogni 4 ondate).
+- R cambia arma; a metà combo la nuova continua subito con la sua prima mossa.
+
+## Attacco caricato e passive
+
+Tenere premuto l'attacco oltre 0.3 s (dopo il colpo, o da fermi) carica: tre livelli (75%, 100%, 155% e critico),
+sempre pesante. Posture runiche: Taglio, Impatto, Eco in ciclo, si applicano ai colpi di arma. Mantello d'etere:
+6 Etere al secondo, danni subiti -40%.
+
+## Stance (poise)
+
+Nascosta, separata dallo stordimento. Ogni colpo la intacca (i pesanti x1.8); finché regge, il colpo fa danno ma non
+interrompe ciò che il bersaglio sta facendo; quando si rompe, il colpo interrompe e la stance torna piena. Si
+ricarica dopo 1.6 s (nemici) o 2 s (Wren) senza colpi.
+- Nemici: Mutaforma 8, Cecchino 6, Veggente 14, Lanciere 30, Custode 120.
+- Wren: dipende dall'arma (pugnali e arco 8, staffa 10, spada 18, lancia 22, falce 26, spadone 42, martello 55),
+  x1.5 mentre carica; vale durante attacchi, incantesimi e cariche. Da ferma o mentre corre ogni colpo la interrompe.
+
+## Telegrafi
+
+Niente più aree a terra: il nemico si accende di un bagliore oro (parabile) o magenta (solo schivabile) che cresce
+fino al colpo, più il lampo un attimo prima. La portata non si mostra: la schivata con gli i-frame fa il resto.
+Abilità (E, non passive) e supreme (Q) danno i-frame: 0.5 s e 1.1 s.
 
 ## Ritmo dei nemici
 
 Gli Hexborn non aspettano: `AGGRO` in `src/game/enemies.js` scala tutti i tipi. Pause tra un attacco e l'altro al 45%,
 telegrafi all'80% (mai sotto 0.28 s, il tempo minimo per reagire), velocità +20%, comparsa in 0.45 s, recupero dopo
 una parata in 0.5 s, tre nemici possono attaccare insieme (erano due). Il primo attacco arriva entro 0.25-0.7 s dall'ingaggio.
+
+## Mosse dei nemici
+
+Ogni tipo ha attacchi d'apertura e catene (`next`, `chain`): stringhe dello stesso colore da parare una dopo l'altra.
+- Mutaforma: tre artigli oro sempre più rapidi; balzo magenta da lontano; artiglio singolo.
+- Lanciere: affondo magenta; spazzata; tre affondi (oro, oro, magenta); spazzata e affondo.
+- Cecchino: raffica; rosa di pallini (5 oro); granata lanciata dove sei (magenta, esplode).
+- Veggente (nuovo, piano 2 e ondata 3): tre lance di ghiaccio oro; palla di fuoco magenta; sfera del vuoto che insegue.
+- Custode: le sue due catene, quattro fendenti oro di fila, e colonne di fuoco sotto i piedi.
+Sale del Pozzo: 2-3 nemici (fino a 5 in profondità) invece di 3-9; le ondate dell'Arena un quarto più leggere.
+
+## Copertura di pixelfx
+
+L'obiettivo è usare tutti i 244 effetti della libreria (ora tutti in `vendor/pixelfx/fx`; nel bundle entrano solo
+quelli importati). In uso: 55. Prossimi candidati: `status/*` per gli effetti di stato (bruciato, congelato,
+avvelenato, rallentato...), `shadow/*` e `holy/*` per nuove abilità e supreme, `critters/*` e `weather/*` per dare
+vita a città e Pozzo, `transitions/*` per i passaggi di scena, `ui/*` per numeri e combo, `water/*` per la città,
+`pickups/*` per forzieri e drop, `moves/*` come riferimento per nuove mosse.
 
 ## Luce e ombre
 
@@ -152,3 +191,15 @@ una parata in 0.5 s, tre nemici possono attaccare insieme (erano due). Il primo 
 
 Esplorazione a raggi (120 raggi, 9 tile, fermati dai muri) ogni 0.1 s. `level.seen` è la memoria, `level.inView` ciò
 che si vede ora. Minimappa a 2 px per tile; mappa intera inquadrata sul riquadro esplorato, fino a 8 px per tile.
+
+## Contrattacchi
+
+Sei contrattacchi in `COUNTERS` (`src/game/moves.js`), uno equipaggiato (`loadout.counter`), scelti nella Forgia:
+Vortice (giro critico, liv. 1), Stoccata fulminea (affondo lungo, il più forte su un bersaglio, liv. 2), Montante
+stordente (80 di stordimento, liv. 3), Tempesta di lame (7 critici, carica il Flusso, liv. 4), Frustata di ritorno
+(portata 120, liv. 5), Sisma (onda d'urto, liv. 7). Quando arriveranno le armi, ogni arma avrà i suoi.
+
+## Proiettili
+
+Si muovono a passi di 2 px e si fermano anche sugli spigoli tra due muri in diagonale; chi spara addossato a un
+muro spara dal corpo, non da una canna già oltre la pietra. Quando un colpo si ferma su un muro c'è una scintilla.

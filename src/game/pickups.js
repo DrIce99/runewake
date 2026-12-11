@@ -43,3 +43,36 @@ export class Pickup {
     this.fx.draw(rd.frame);
   }
 }
+
+/**
+ * A weapon lying on the ground: a column of light and a turning gem, until Wren walks into it. It never fades.
+ * onTake runs after the weapon has been given (to remember that a placed weapon was found).
+ */
+export class WeaponPickup {
+  constructor(id, x, y, onTake = null) {
+    Object.assign(this, { kind: "weapon", id, x, y, onTake, t: 0, dead: false, h: 0, weapon: true });
+    this.fx = createFx(gem, { x, y, palette: RAMPS.seal, seed: 7 });
+  }
+  update(dt, w) {
+    this.t += dt;
+    this.h = w.level.heightAt(this.x, this.y);
+    this.fx.options.x = this.x; this.fx.options.y = this.y - 4 + Math.sin(this.t * 3) * 2;
+    this.fx.update(dt);
+    const p = w.player;
+    if (p.alive && this.t > 0.6 && Math.hypot(p.x - this.x, p.y - this.y) < 12) {
+      this.dead = true;
+      w.spawnFx(burst, { x: this.x, y: this.y - 8, palette: RAMPS.seal }, this.y + 1);
+      w.game.giveWeapon(this.id);
+      this.onTake?.(w);
+    }
+  }
+  draw(rd) {
+    rd.shadow(this.x, this.y, 5, 2, 0.35);
+    // a column of gold light: you can see it from across the room
+    for (let j = 0; j < 46; j++) {
+      const k = 1 - j / 46, y = this.y - j;
+      for (let i = -1; i <= 1; i++) { rd.light(this.x + i, y, 0xff3db6f2, 0.18 * k * (i ? 0.5 : 1)); if (!i && (j + Math.floor(this.t * 20)) % 6 === 0) rd.put(this.x, y, 0xff9ff3ff, k); }
+    }
+    this.fx.draw(rd.frame);
+  }
+}
