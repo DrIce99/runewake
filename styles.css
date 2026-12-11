@@ -140,3 +140,21 @@ kbd { font-family: "Handjet"; font-weight: 700; display: inline-grid; place-item
 @media (prefers-reduced-motion: reduce) {
   #callout.show, #banner.show, #combo.pop .n, #place.show { animation-duration: .01s; }
 }
+
+/* ---------------- settings: bindings and aim */
+#menu.menu-settings, #menu.menu-title-settings { padding: calc(var(--u) * 14) calc(var(--u) * 28); }
+#menu h4 { margin: 0 0 calc(var(--u) * 2); font-family: "Jacquard 24"; font-weight: 400; font-size: calc(var(--u) * 12); color: var(--osso); }
+#menu section { margin-bottom: calc(var(--u) * 6); }
+#menu .hint { margin: 0 0 calc(var(--u) * 3); font-size: calc(var(--u) * 6.5); color: var(--cenere); max-width: 70ch; }
+#menu .seg { display: inline-flex; gap: calc(var(--u) * 2); margin-bottom: calc(var(--u) * 3); }
+#menu .seg .opt { font-size: calc(var(--u) * 8); padding: calc(var(--u) * 1.5) calc(var(--u) * 5); border: var(--u) solid var(--pietra); color: var(--cenere); }
+#menu .seg .opt::before { display: none; }
+#menu .seg .opt[aria-checked="true"] { border-color: var(--etere); color: var(--etere); background: rgba(63, 240, 216, .08); }
+#menu .binds { display: grid; grid-template-columns: 1fr 1fr; gap: calc(var(--u) * 1.5) calc(var(--u) * 12); }
+#menu .bind { display: grid; grid-template-columns: 1fr calc(var(--u) * 48) calc(var(--u) * 48); align-items: center; gap: calc(var(--u) * 2); font-size: calc(var(--u) * 7); }
+#menu .slot { font-size: calc(var(--u) * 6.5) !important; font-weight: 600; padding: calc(var(--u) * 1) calc(var(--u) * 2) !important; text-align: center !important; border: var(--u) solid var(--pietra); color: var(--osso); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#menu .slot::before { display: none; }
+#menu .slot:hover, #menu .slot:focus-visible { border-color: var(--etere); }
+#menu .slot.listening { border-color: var(--sigillo); color: var(--sigillo); animation: fluxReady .8s steps(2) infinite; }
+#menu nav.row { flex-direction: row; gap: calc(var(--u) * 14); }
+#menu.menu-settings .rule, #menu.menu-title-settings .rule { font-size: calc(var(--u) * 6.5); margin-top: calc(var(--u) * 2); }

@@ -11,17 +11,21 @@ che risalgono dal Pozzo sotto la città. MVP costruito su [pixelfx](https://gith
 
 ## Comandi
 
-| | |
+Base presa da Zenless Zone Zero, tutto rimappabile da **Comandi e impostazioni** (titolo o pausa).
+
+| Predefinito | Azione |
 |---|---|
-| WASD | muoversi |
-| Mouse | mirare |
+| WASD / frecce | muoversi |
 | Clic sinistro | combo in quattro colpi |
-| Spazio / Shift | scatto (annulla il recupero dei colpi) |
-| Clic destro | parata |
+| Clic destro / Shift | schivata (annulla il recupero; senza direzione è un passo indietro) |
+| Spazio | parata |
 | E | Lancia d'etere (40 Etere) |
 | Q | Rintocco (Flusso pieno) |
+| Clic rotella | aggancio bersaglio, in mira "Movimento e aggancio" (rotella: cambia bersaglio) |
 | F | interagire |
 | Esc | pausa |
+
+Mira: *Mirino* (verso il cursore) oppure *Movimento e aggancio* (dove ti muovi, con mira semiautomatica).
 
 **Oro** si para, **magenta** si schiva. Schivata all'ultimo istante: rallentatore e contrattacco.
 Parata perfetta: impact frame, stordimento, e i proiettili d'oro tornano indietro.

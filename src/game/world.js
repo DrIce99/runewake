@@ -162,7 +162,10 @@ export class World {
   updateCamera(dt) {
     const p = this.player, cam = this.cam, L = this.level, inp = this.game.input;
     if (!p) return;
-    const lookX = (inp.mx - W / 2) * 0.12, lookY = (inp.my - H / 2) * 0.12;
+    let lookX, lookY;
+    if (this.game.settings.aim === "mouse") { lookX = (inp.mx - W / 2) * 0.12; lookY = (inp.my - H / 2) * 0.12; }
+    else if (p.lock) { lookX = (p.lock.x - p.x) * 0.3; lookY = (p.lock.y - p.y) * 0.3; }
+    else { lookX = Math.cos(p.face) * 14; lookY = Math.sin(p.face) * 10; }
     const tx = p.x - W / 2 + lookX, ty = p.y - 20 - H / 2 + lookY;
     const s = 1 - Math.pow(0.0008, dt);
     cam.x += (tx - cam.x) * s;

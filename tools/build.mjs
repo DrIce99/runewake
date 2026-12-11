@@ -1,9 +1,10 @@
 // Bundle everything (JS, CSS, fonts) into one self-contained dist/index.html that opens with a double click.
 import { build } from "esbuild";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 const root = new URL("..", import.meta.url);
 const r = (p) => readFile(new URL(p, root));
-const js = await build({ entryPoints: [new URL("src/main.js", root).pathname.replace(/^\/([A-Za-z]:)/, "$1")], bundle: true, format: "iife", minify: true, write: false, target: "es2020" });
+const js = await build({ entryPoints: [fileURLToPath(new URL("src/main.js", root))], bundle: true, format: "iife", minify: true, write: false, target: "es2020" });
 let css = (await r("styles.css")).toString();
 for (const m of css.matchAll(/url\("(assets\/fonts\/[^"]+)"\)/g)) css = css.replace(m[0], `url(data:font/woff2;base64,${(await r(m[1])).toString("base64")})`);
 let html = (await r("index.html")).toString();

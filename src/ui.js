@@ -1,6 +1,7 @@
 // The DOM layer over the canvas: HUD, callouts, dialogue and menus. Sized in game pixels through --u.
 import { FRAGMENTS } from "./game/story.js";
 import { sfx } from "./engine/audio.js";
+import { ACTIONS, DEFAULT_BINDINGS, codeLabel } from "./engine/input.js";
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
@@ -15,8 +16,14 @@ export class UI {
     this.bannerTimer = 0;
     addEventListener("keydown", (e) => {
       const k = e.key.toLowerCase();
-      if (this.dialogQ && (k === " " || k === "enter" || k === "f" || k === "e")) { e.preventDefault(); this.advance(); }
-      else if (k === "escape") { if (this.menuOpen) { if (this.menuKind !== "title" && this.menuKind !== "results") this.closeMenu(); } else if (game.world && !this.dialogQ) this.pause(); }
+      if (game.input.capturing) return;
+      const advanceKey = k === " " || k === "enter" || game.input.codes("interact").includes(e.code) || game.input.codes("parry").includes(e.code);
+      if (this.dialogQ && advanceKey) { e.preventDefault(); this.advance(); }
+      else if (k === "escape") {
+        if (!this.menuOpen) { if (game.world && !this.dialogQ) this.pause(); }
+        else if (this.menuBack) { const b = this.menuBack; b(); }
+        else if (this.menuKind !== "title" && this.menuKind !== "results") this.closeMenu();
+      }
     });
     $("#dialog").addEventListener("click", () => this.advance());
   }
@@ -35,7 +42,17 @@ export class UI {
     $("#flux").classList.toggle("ready", p.flux >= 100);
     document.querySelectorAll("#charges b").forEach((b, i) => b.classList.toggle("on", i < p.dashCharges));
     this.root.classList.toggle("low", hp < 0.3 && p.alive);
+    this.keyLabels();
     this.root.classList.toggle("in-combat", !!scene.combat);
+  }
+  keyLabels() {
+    const b = this.game.settings.bindings, sig = JSON.stringify(b);
+    if (sig === this.lastSig) return;
+    this.lastSig = sig;
+    const first = (a) => codeLabel(b[a].find(Boolean));
+    $("#skill kbd").textContent = first("skill");
+    $("#flux kbd").textContent = first("ult");
+    $("#prompt kbd").textContent = first("interact");
   }
   place(title, sub) {
     $("#place .t").textContent = title;
@@ -123,7 +140,8 @@ export class UI {
   }
 
   // ------------------------------------------------------------ menus
-  openMenu(kind, html, wire) {
+  openMenu(kind, html, wire, back = null) {
+    this.menuBack = back;
     const m = $("#menu");
     m.className = "ui-panel on menu-" + kind;
     m.innerHTML = html;
@@ -135,6 +153,7 @@ export class UI {
     m.querySelector("button")?.focus();
   }
   closeMenu() {
+    this.menuBack = null;
     $("#menu").className = "ui-panel";
     this.menuOpen = false;
     this.game.paused = false;
@@ -149,32 +168,81 @@ export class UI {
       <nav>
         ${hasSave ? `<button data-a="continue">Continua</button>` : ""}
         <button data-a="new">${hasSave ? "Ricomincia da capo" : "Nuova partita"}</button>
-        <button data-a="controls">Comandi</button>
+        <button data-a="settings">Comandi e impostazioni</button>
       </nav>
       <p class="foot">Effetti e scheletro dei personaggi: pixelfx di Patch (MIT)</p>`, (m) => {
       m.querySelector("[data-a=new]").onclick = () => { sfx("confirm"); this.closeMenu(); this.game.newGame(); };
       m.querySelector("[data-a=continue]")?.addEventListener("click", () => { sfx("confirm"); this.closeMenu(); this.game.continueGame(); });
-      m.querySelector("[data-a=controls]").onclick = () => this.controls(() => this.title(hasSave));
+      m.querySelector("[data-a=settings]").onclick = () => { sfx("ui"); this.settings(() => this.title(hasSave)); };
     });
   }
-  controls(back) {
-    this.openMenu(this.menuKind === "title" ? "title" : "pause", `
-      <h3>Comandi</h3>
-      <dl class="keys">
-        <dt>WASD</dt><dd>Muoviti</dd>
-        <dt>Mouse</dt><dd>Mira</dd>
-        <dt>Clic sinistro</dt><dd>Combo in quattro colpi. Tieni il ritmo per concatenarli</dd>
-        <dt>Spazio / Shift</dt><dd>Scatto, annulla il recupero di ogni colpo</dd>
-        <dt>Clic destro</dt><dd>Parata: all'ultimo istante contro i colpi d'oro</dd>
-        <dt>E</dt><dd>Lancia d'etere, 40 Etere</dd>
-        <dt>Q</dt><dd>Rintocco, con il Flusso pieno</dd>
-        <dt>F</dt><dd>Interagisci</dd>
-        <dt>Esc</dt><dd>Pausa</dd>
-      </dl>
-      <p class="rule"><b class="gold">Oro</b> puoi parare. <b class="hex">Magenta</b> devi schivare. Schiva all'ultimo per rallentare il tempo, poi attacca subito per il contrattacco.</p>
-      <nav><button data-a="back">Indietro</button></nav>`, (m) => {
+  settings(back) {
+    const st = this.game.settings, B = st.bindings;
+    const rows = ACTIONS.map(([id, label]) => `
+      <div class="bind"><span>${label}</span>
+        <button class="slot" data-b="${id}" data-i="0">${codeLabel(B[id][0])}</button>
+        <button class="slot" data-b="${id}" data-i="1">${codeLabel(B[id][1])}</button>
+      </div>`).join("");
+    this.openMenu(this.menuKind === "title" ? "title-settings" : "settings", `
+      <h3>Comandi e impostazioni</h3>
+      <section class="aim">
+        <h4>Mira</h4>
+        <div class="seg" role="radiogroup">
+          <button class="opt" role="radio" data-aim="mouse" aria-checked="${st.aim === "mouse"}">Mirino</button>
+          <button class="opt" role="radio" data-aim="move" aria-checked="${st.aim === "move"}">Movimento e aggancio</button>
+        </div>
+        <p class="hint">${st.aim === "mouse"
+          ? "Wren colpisce verso il mirino del mouse. Una leggera correzione aiuta a centrare il nemico più vicino."
+          : `Wren colpisce nella direzione in cui si muove, cercando da sola il nemico più vicino davanti a lei. ${codeLabel(B.lock[0] ?? B.lock[1])} aggancia o sgancia un bersaglio, la rotella cambia bersaglio.`}</p>
+      </section>
+      <section>
+        <h4>Tasti</h4>
+        <p class="hint">Clicca uno spazio e premi un tasto o un pulsante del mouse. Canc lo svuota, Esc annulla.</p>
+        <div class="binds">${rows}</div>
+      </section>
+      <p class="rule"><b class="gold">Oro</b> puoi parare. <b class="hex">Magenta</b> devi schivare. Schiva all'ultimo per rallentare il tempo, poi attacca subito per il contrattacco. Senza direzione, la schivata è un passo indietro.</p>
+      <nav class="row"><button data-a="back">Indietro</button><button data-a="reset">Ripristina i predefiniti</button></nav>`, (m) => {
+      const again = () => { this.menuKind = this.menuKind === "title-settings" ? "title" : "pause"; this.settings(back); };
+      m.querySelectorAll("[data-aim]").forEach((b) => (b.onclick = () => { st.aim = b.dataset.aim; this.game.saveSettings(); sfx("confirm"); again(); }));
+      m.querySelectorAll(".slot").forEach((b) => (b.onclick = () => this.capture(b, again)));
+      m.querySelector("[data-a=reset]").onclick = () => { st.bindings = structuredClone(DEFAULT_BINDINGS); this.game.saveSettings(); sfx("confirm"); again(); };
       m.querySelector("[data-a=back]").onclick = () => { sfx("ui"); back(); };
-    });
+    }, () => { sfx("ui"); back(); });
+  }
+  /** Listen for the next key or mouse button and bind it to one slot; a code bound elsewhere moves here. */
+  capture(btn, done) {
+    const inp = this.game.input, B = this.game.settings.bindings, id = btn.dataset.b, i = Number(btn.dataset.i);
+    btn.textContent = "Premi un tasto";
+    btn.classList.add("listening");
+    inp.capturing = true;
+    const finish = (code) => {
+      removeEventListener("keydown", onKey, true);
+      removeEventListener("mousedown", onMouse, true);
+      setTimeout(() => { inp.capturing = false; inp.down.clear(); }, 0);
+      if (code !== undefined) {
+        for (const k of Object.keys(B)) B[k] = B[k].map((c) => (c === code ? null : c));
+        B[id][i] = code;
+        this.game.saveSettings();
+        sfx("confirm");
+      }
+      done();
+    };
+    const onKey = (e) => {
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (e.code === "Escape") return finish();
+      if (e.code === "Delete" || e.code === "Backspace") return finish(null);
+      finish(e.code);
+    };
+    const onMouse = (e) => {
+      e.preventDefault(); e.stopImmediatePropagation();
+      // swallow the click that belongs to this press, and only that one
+      const eat = (c) => { c.stopImmediatePropagation(); c.preventDefault(); };
+      addEventListener("click", eat, { capture: true, once: true });
+      addEventListener("auxclick", eat, { capture: true, once: true });
+      setTimeout(() => { removeEventListener("click", eat, true); removeEventListener("auxclick", eat, true); }, 350);
+      finish("Mouse" + e.button);
+    };
+    setTimeout(() => { addEventListener("keydown", onKey, true); addEventListener("mousedown", onMouse, true); }, 0);
   }
   pause() {
     if (this.game.state !== "play") return;
@@ -184,17 +252,17 @@ export class UI {
       <h3>Pausa</h3>
       <nav>
         <button data-a="resume">Riprendi</button>
-        <button data-a="controls">Comandi</button>
+        <button data-a="settings">Comandi e impostazioni</button>
         <button data-a="archive">Archivio dei frammenti</button>
         ${inRun ? `<button data-a="leave">Abbandona e torna in città</button>` : ""}
       </nav>`, (m) => {
       m.querySelector("[data-a=resume]").onclick = () => { sfx("ui"); this.closeMenu(); };
-      m.querySelector("[data-a=controls]").onclick = () => this.controls(() => this.pause2());
+      m.querySelector("[data-a=settings]").onclick = () => { sfx("ui"); this.settings(() => this.pause2()); };
       m.querySelector("[data-a=archive]").onclick = () => this.archive(() => this.pause2());
       m.querySelector("[data-a=leave]")?.addEventListener("click", () => { this.closeMenu(); this.game.goto("city", this.game.world.scene.name); });
     });
   }
-  pause2() { this.menuOpen = false; this.pause(); }
+  pause2() { this.menuOpen = false; this.menuKind = "pause"; this.pause(); }
   archive(back) {
     const save = this.game.save;
     const items = FRAGMENTS.map((f) => {

@@ -48,14 +48,24 @@ Niente font di sistema. Due famiglie, entrambe OFL, incluse in `assets/fonts/`:
 
 ## Combattimento (riferimento: Zenless Zone Zero)
 
-| Azione | Comando | Note |
+Base: i comandi di Zenless Zone Zero. Tutti rimappabili da **Comandi e impostazioni** (due tasti per azione,
+mouse compreso), salvati nel browser.
+
+| Azione | Predefinito | Note |
 |---|---|---|
-| Combo | Clic sinistro | 4 colpi: fendente, doppio taglio, rotazione, fendente pesante. Buffer d'input 0.3 s |
-| Scatto | Spazio / Shift | invulnerabile 0.26 s, annulla il recupero di qualsiasi colpo |
-| Parata | Clic destro | finestra 0.2 s, poi 0.3 s scoperto |
+| Combo | Clic sinistro | 4 colpi con buffer d'input 0.3 s |
+| Schivata | Clic destro / Shift sinistro | invulnerabile 0.3 s, annulla il recupero; senza direzione è un passo indietro |
+| Parata | Spazio | finestra 0.2 s, poi 0.25 s scoperto |
 | Abilità | E | Lancia d'etere, costa 40 Etere |
 | Suprema | Q | Rintocco, richiede Flusso pieno |
+| Aggancio | Clic rotella | solo in mira "Movimento e aggancio"; la rotella cambia bersaglio |
 | Interagisci | F | |
+
+**Mira**, a scelta nelle impostazioni:
+- *Mirino*: si colpisce verso il cursore, con una leggera correzione sul nemico vicino.
+- *Movimento e aggancio*: Wren guarda dove si muove e i colpi cercano da soli il nemico davanti a lei;
+  il clic rotella aggancia un bersaglio (parentesi sul nemico, la camera inquadra entrambi), se muore
+  l'aggancio passa al più vicino.
 
 - **Schivata perfetta**: scatti nei 0.16 s prima che il colpo arrivi → il mondo rallenta,
   anello ciano, +30 Etere, il prossimo attacco entro 1.2 s è un **contrattacco**.
@@ -72,3 +82,21 @@ Niente font di sistema. Due famiglie, entrambe OFL, incluse in `assets/fonts/`:
 Casa → Città → (Arena del Rintocco: **ondate**) / (Pozzo di Velgrim: **dungeon a piani procedurali**).
 La storia arriva a frammenti: ondate 3, 6, 10 e piani 2, 4, 6. I frammenti si rileggono dal
 terminale di casa.
+
+## Verso il 3D simulato (prossime tappe)
+
+Obiettivo: niente più top-down piatto. Un mondo 3D vero proiettato in pixel art a tre quarti, dove pavimento,
+edifici, NPC e personaggi stanno tutti nello stesso spazio.
+
+1. **Quota del terreno.** Ogni tile ha un'elevazione a gradini (es. 8 px) oltre all'altezza degli oggetti.
+   Rampe e scale come tile dedicati. I dislivelli mostrano le facce laterali (scarpate, banchine, gradinate),
+   indispensabili per la città.
+2. **Coordinata z per tutto.** Personaggi, proiettili, effetti e pickup hanno `z`; lo schermo è
+   `y_schermo = y - z - quota`. Le ombre cadono sulla quota del terreno sotto di loro, i salti diventano possibili,
+   le collisioni tengono conto del gradino massimo superabile.
+3. **Depth buffer per pixel.** Al posto dell'ordinamento per riga, ogni pixel scritto porta la sua profondità.
+   Il rig di pixelfx conosce già la `z` di ogni parte (`posedParts`), quindi braccia, armi e muri si
+   intersecano correttamente anche in geometrie complesse.
+4. **Edifici e props in sprite stacking.** Volumi costruiti a strati sovrapposti: restano pixel art ma hanno
+   un volume reale, e permettono in seguito la rotazione della camera.
+5. **NPC sullo stesso rig del giocatore**, con skin e pose proprie, al posto dei blocchi grigi.

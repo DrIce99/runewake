@@ -1,6 +1,6 @@
 // Runewake: boot, the loop, scene changes and the save.
 import { Renderer, W, H } from "./engine/renderer.js";
-import { Input } from "./engine/input.js";
+import { Input, DEFAULT_BINDINGS } from "./engine/input.js";
 import { unlockAudio, sfx } from "./engine/audio.js";
 import { World } from "./game/world.js";
 import { Player } from "./game/player.js";
@@ -9,13 +9,15 @@ import { FRAGMENTS } from "./game/story.js";
 import { UI } from "./ui.js";
 
 const SAVE_KEY = "runewake-save-v1";
+const SETTINGS_KEY = "runewake-settings-v1";
 const fresh = () => ({ fragments: [], shards: 0, bestWave: 0, deepest: 0, started: false, runSeed: (Math.random() * 1e6) | 0 });
 
 class Game {
   constructor() {
     this.canvas = document.getElementById("screen");
     this.rd = new Renderer(this.canvas);
-    this.input = new Input(this.canvas);
+    this.settings = this.loadSettings();
+    this.input = new Input(this.canvas, this.settings.bindings);
     this.ui = new UI(this);
     this.save = this.load();
     this.state = "title";
@@ -38,6 +40,17 @@ class Game {
 
   load() {
     try { return { ...fresh(), ...JSON.parse(localStorage.getItem(SAVE_KEY) ?? "{}") }; } catch { return fresh(); }
+  }
+  loadSettings() {
+    const def = { aim: "mouse", bindings: structuredClone(DEFAULT_BINDINGS) };
+    try {
+      const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}");
+      return { aim: s.aim === "move" ? "move" : "mouse", bindings: { ...def.bindings, ...(s.bindings ?? {}) } };
+    } catch { return def; }
+  }
+  saveSettings() {
+    this.input.bindings = this.settings.bindings;
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings)); } catch {}
   }
   persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.save)); } catch {} }
   addShards(n) { this.save.shards += n; this.persist(); }
@@ -119,6 +132,20 @@ class Game {
     rd.put(x, y, c);
   }
 
+  /** Semi-automatic aim: brackets on the locked foe, a small notch on the one the next blow will seek. */
+  drawLock(w) {
+    const rd = this.rd, p = w.player, t = p.lock;
+    if (!t || !t.alive) return;
+    const x = Math.round(t.x), y = Math.round(t.y - 20), r = 13 + Math.round(Math.sin(w.time * 8));
+    const c = t.state === "stagger" ? 0xff3db6f2 : 0xffd8f03f;
+    for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]])
+      for (let i = 0; i < 4; i++) {
+        rd.put(x + sx * r - sx * i, y + sy * r, c); rd.put(x + sx * r, y + sy * r - sy * i, c);
+        rd.light(x + sx * r - sx * i, y + sy * r, c, 0.4);
+      }
+    rd.put(x, y - r - 3, c); rd.put(x - 1, y - r - 4, c); rd.put(x + 1, y - r - 4, c);
+  }
+
   // ------------------------------------------------------------ loop
   frame(now) {
     const rdt = Math.min(0.05, (now - this.last) / 1000);
@@ -168,7 +195,7 @@ class Game {
         for (const it of w.interactables) { const d = Math.hypot(it.x - p.x, it.y - p.y); if (d < it.r && d < bd) { bd = d; best = it; } }
       }
       this.ui.prompt(best?.label);
-      if (best && this.input.pressed("f") && !this.locked) { sfx("confirm"); best.action(this); }
+      if (best && this.input.tap("interact") && !this.locked) { sfx("confirm"); best.action(this); }
       this.ui.hud(p, w.scene);
     }
     if (frozen) this.ui.prompt(null);
@@ -177,7 +204,7 @@ class Game {
     w.draw(this.rd);
     const aiming = this.state === "play" && !frozen && !this.trans;
     document.getElementById("stage").classList.toggle("playing", aiming);
-    if (aiming) this.drawReticle(w);
+    if (aiming) this.settings.aim === "mouse" ? this.drawReticle(w) : this.drawLock(w);
     this.rd.present(frozen ? 0 : rdt);
     this.input.endFrame();
   }

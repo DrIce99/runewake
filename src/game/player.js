@@ -83,9 +83,10 @@ export class Player {
   // ------------------------------------------------------------ update
   update(dt, w, rdt) {
     const inp = w.game.input;
-    if (inp.click(0)) this.buffer.attack = 0.3;
-    if (inp.pressed(" ", "shift")) this.buffer.dash = 0.15;
-    this.buffer.attack -= rdt; this.buffer.dash -= rdt;
+    if (inp.tap("attack")) this.buffer.attack = 0.3;
+    if (inp.tap("dodge")) this.buffer.dash = 0.15;
+    if (inp.tap("parry")) this.buffer.parry = 0.12;
+    this.buffer.attack -= rdt; this.buffer.dash -= rdt; this.buffer.parry = (this.buffer.parry ?? 0) - rdt;
     if (dt === 0) return; // hitstop: hold the drawing
 
     this.anim.t += dt * (this.anim.speed ?? 1);
@@ -99,9 +100,15 @@ export class Player {
     this.comboGap += dt;
     if (this.dashCharges < 2) { this.dashRecharge += dt; if (this.dashRecharge > 0.55) { this.dashCharges++; this.dashRecharge = 0; } }
 
-    const mwx = w.cam.x + inp.mx, mwy = w.cam.y + inp.my;
-    const aim = Math.atan2(mwy - (this.y - 18), mwx - this.x);
+    const mode = w.game.settings.aim;
     const [ax, ay] = inp.axis();
+    this.updateLock(w, inp, mode);
+    // where the blows go: the reticle, or (semi-automatic) the locked foe, the stick, the facing
+    let aim;
+    if (mode === "mouse") aim = Math.atan2(w.cam.y + inp.my - (this.y - 18), w.cam.x + inp.mx - this.x);
+    else if (this.lock) aim = Math.atan2(this.lock.y - this.y, this.lock.x - this.x);
+    else if (ax || ay) aim = Math.atan2(ay, ax);
+    else aim = this.face;
     const canAct = !w.game.locked;
 
     if (this.state === "dead") { this.updateGhosts(dt); return; }
@@ -109,7 +116,8 @@ export class Player {
     // dash cancels anything but death
     if (canAct && this.buffer.dash > 0 && this.dashCharges > 0 && this.state !== "dash" && (this.state !== "hurt" || this.anim.t > 0.12)) {
       this.buffer.dash = 0;
-      return this.startDash(ax || ay ? [ax, ay] : [Math.cos(this.face), Math.sin(this.face)], w);
+      // like ZZZ: with no direction held, the dodge is a step back
+      return ax || ay ? this.startDash([ax, ay], w) : this.startDash([-Math.cos(this.face), -Math.sin(this.face)], w, true);
     }
 
     switch (this.state) {
@@ -119,16 +127,18 @@ export class Player {
         this.vx += (tvx - this.vx) * k;
         this.vy += (tvy - this.vy) * k;
         this.moveBy(this.vx * dt, this.vy * dt, w);
-        if (!w.game.locked) this.face = turnToward(this.face, aim, dt * 18);
+        if (mode === "mouse") this.face = turnToward(this.face, aim, dt * 18);
+        else if (ax || ay) this.face = turnToward(this.face, Math.atan2(ay, ax), dt * 16);
+        else if (this.lock) this.face = turnToward(this.face, aim, dt * 10);
         const moving = Math.hypot(this.vx, this.vy) > 14;
         const want = moving ? P.RUN_TRACK : P.IDLE_TRACK;
         if (this.anim.track !== want) this.play(want, moving ? 0.44 : 1.2, 0);
         if (moving) { this.stepT += dt; if (this.stepT > 0.22) { this.stepT = 0; this.dust(w, 2); } }
         if (canAct) {
           if (this.buffer.attack > 0) { this.buffer.attack = 0; this.beginAttack(w, aim); }
-          else if (inp.click(2) && this.guardCd <= 0) this.startGuard(w, aim);
-          else if (inp.pressed("e")) this.tryskill(w, aim);
-          else if (inp.pressed("q")) this.tryUlt(w);
+          else if (this.buffer.parry > 0 && this.guardCd <= 0) { this.buffer.parry = 0; this.startGuard(w, aim); }
+          else if (inp.tap("skill")) this.tryskill(w, aim);
+          else if (inp.tap("ult")) this.tryUlt(w);
         }
         break;
       }
@@ -157,7 +167,7 @@ export class Player {
   }
 
   // ------------------------------------------------------------ dash
-  startDash(dir, w) {
+  startDash(dir, w, back = false) {
     const l = Math.hypot(dir[0], dir[1]) || 1;
     this.dashDir = [dir[0] / l, dir[1] / l];
     this.state = "dash";
@@ -166,8 +176,11 @@ export class Player {
     this.dashFrom = [this.x, this.y];
     this.iframes = IFRAMES;
     this.phasing = true;
-    this.face = Math.atan2(this.dashDir[1], this.dashDir[0]);
-    this.play([[0, P.DASH, "snap"], [0.18, P.DASH], [0.26, P.DASH_END]], 0, 0);
+    if (back) this.play([[0, P.BACKSTEP, "snap"], [0.18, P.BACKSTEP], [0.26, P.DASH_END]], 0, 0);
+    else {
+      this.face = Math.atan2(this.dashDir[1], this.dashDir[0]);
+      this.play([[0, P.DASH, "snap"], [0.18, P.DASH], [0.26, P.DASH_END]], 0, 0);
+    }
     this.blendT = 0;
     sfx("dash");
     this.dust(w, 6, -1);
@@ -205,7 +218,10 @@ export class Player {
     if (spec === COUNTER) this.counterT = 0;
     // aim assist: snap toward the nearest foe in a generous cone
     let face = aim;
-    const e = w.nearestEnemy(this.x, this.y, 90, (e) => Math.abs(angDiff(Math.atan2(e.y - this.y, e.x - this.x), aim)) < 1.2);
+    const semi = w.game.settings.aim === "move";
+    const coneOK = (e, cone) => Math.abs(angDiff(Math.atan2(e.y - this.y, e.x - this.x), aim)) < cone;
+    let e = this.lock?.alive ? this.lock : w.nearestEnemy(this.x, this.y, semi ? 110 : 90, (e) => !e.spawning && coneOK(e, semi ? 1.6 : 1.2));
+    if (!e && semi) e = w.nearestEnemy(this.x, this.y, 60, (e) => !e.spawning);
     if (e) face = Math.atan2(e.y - this.y, e.x - this.x);
     this.face = face;
     this.state = "attack";
@@ -248,7 +264,7 @@ export class Player {
     }
     // moving cancels the recovery once the blow has landed
     if ((ax || ay) && a.t > lastHit + (spec.heavy ? 0.35 : 0.16)) { this.state = "move"; this.blendDur = 0.1; this.comboGap = 0; return; }
-    if (w.game.input.click(2) && a.t > lastHit + 0.08) { this.state = "move"; this.startGuard(w, aim); return; }
+    if (this.buffer.parry > 0 && a.t > lastHit + 0.08) { this.buffer.parry = 0; this.state = "move"; this.startGuard(w, aim); return; }
     if (a.t >= spec.end) { this.state = "move"; this.blendDur = 0.12; this.comboGap = 0; if (spec === COMBO[3]) this.comboIdx = 0; }
   }
   doHit(w, spec, h) {
@@ -281,6 +297,27 @@ export class Player {
       sfx("hit", !!(spec.heavy || h.impact));
       if (h.impact) { w.impact(this.x + Math.cos(this.face) * 30, this.y - 20 + Math.sin(this.face) * 30, 0.1, C.osso); w.game.rd.aberr = 2; }
       for (let i = 0; i < landed; i++) w.addCombo();
+    }
+  }
+
+  // ------------------------------------------------------------ lock-on (semi-automatic aim)
+  updateLock(w, inp, mode) {
+    const wheel = inp.takeWheel();
+    if (mode !== "move") { this.lock = null; return; }
+    const pick = (exclude) => w.nearestEnemy(this.x, this.y, 240, (e) => !e.spawning && e !== exclude);
+    if (this.lock && (!this.lock.alive || Math.hypot(this.lock.x - this.x, this.lock.y - this.y) > 320)) {
+      // the target fell: hand the lock to the next one in reach
+      this.lock = pick(this.lock);
+    }
+    if (inp.tap("lock")) {
+      this.lock = this.lock ? null : pick();
+      sfx("ui");
+    }
+    if (wheel && this.lock) {
+      const near = w.enemies.filter((e) => e.alive && !e.spawning && Math.hypot(e.x - this.x, e.y - this.y) < 260)
+        .sort((a, b) => Math.atan2(a.y - this.y, a.x - this.x) - Math.atan2(b.y - this.y, b.x - this.x));
+      const i = near.indexOf(this.lock);
+      if (near.length > 1) { this.lock = near[(i + (wheel > 0 ? 1 : -1) + near.length) % near.length]; sfx("ui"); }
     }
   }
 

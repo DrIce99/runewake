@@ -22,6 +22,7 @@ export const RUN_TRACK = [
 ];
 
 export const DASH = { ...SW, crouch: 8, lean: 11, fx: -7, fy: -13, sa: 2.85, bx: 11, by: -17, ffx: 11, ffy: -2, fbx: -11, fby: -4, toeB: true, ghost: 1 };
+export const BACKSTEP = { ...SW, crouch: 6, lean: -7, fx: 8, fy: -20, sa: -0.6, bx: 9, by: -22, ffx: 4, fbx: -12, fby: -3, toeF: true, ghost: 1 };
 export const DASH_END = { ...SW, crouch: 6, lean: 4, fx: 6, fy: -15, sa: 1.2, bx: 10, by: -19, ffx: 8, fbx: -9 };
 
 // guard: blade raised flat across the body
