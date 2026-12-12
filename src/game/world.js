@@ -45,7 +45,10 @@ export class World {
   shake(a) { a *= this.game.settings?.shake ?? 1; this.cam.shake = Math.min(10, Math.max(this.cam.shake, a)); }
   kick(dx, dy) { const k = this.game.settings?.shake ?? 1; this.cam.kx += dx * k; this.cam.ky += dy * k; }
   slowmo(k, t) { this.slow = { k, t }; }
-  impact(x, y, dur = 0.12, color = C.osso) { this.game.rd.impactFrame(x, y, dur, color); }
+  impact(x, y, dur = 0.12, color = C.osso) {
+    this.game.rd.impactFrame(x, y, dur, color);
+    this.addLight(x, y + 20, 90, color, 0.9, 0.2); // the impact lights up the room for an instant
+  }
   number(x, y, v, kind = "n", z = 0) {
     if (this.game.settings?.numbers === false) return;
     this.numbers.push({ x: x + (Math.random() - 0.5) * 10, y: y - z, v, kind, t: 0, vx: (Math.random() - 0.5) * 30 });
@@ -129,6 +132,7 @@ export class World {
   // ------------------------------------------------------------ update
   update(rdt) {
     this.time += rdt;
+    if (this.flashes) { for (const f of this.flashes) f.t += rdt; this.flashes = this.flashes.filter((f) => f.t < f.life); }
     // exploration: what Wren can see is remembered for the map
     this.exploreT = (this.exploreT ?? 0) - rdt;
     if (this.player && this.exploreT <= 0) {
@@ -322,11 +326,45 @@ export class World {
     p.reset(); p.place(0, 0);
     for (const n of this.numbers) {
       const crit = n.kind === "crit", a = n.t > 0.6 ? 1 - (n.t - 0.6) / 0.3 : 1;
-      const col = n.kind === "hurt" ? C.hexm : crit ? C.sigillo : n.kind === "xp" ? R.aether[5] : n.kind === "daze" ? R.seal[5] : C.osso;
+      const col = n.kind === "hurt" ? C.hexm : crit ? C.sigillo : n.kind === "xp" || n.kind === "heal" ? R.aether[5] : n.kind === "daze" ? R.seal[5] : C.osso;
       const scale = crit && n.t < 0.12 ? 2 : 1;
       p.text(String(n.v), Math.round(n.x), Math.round(n.y), col, { font: n.kind === "xp" ? "mini" : "big", align: "center", outline: C.notte, scale, a });
     }
     this.scene.drawOverlay?.(rd, this);
+    rd.lightGrid = this.lightFrame(rd);
+  }
+
+  // ------------------------------------------------------------ lights
+  /** A light that lasts a while and fades (impacts, explosions, spells). */
+  addLight(x, y, r, c, k = 0.6, life = 0.25, follow = null) { (this.flashes ??= []).push({ x, y, r, c, k, life, t: 0, follow }); }
+  /** Collect this frame's dynamic lights and build the light grid for the screen. */
+  lightFrame(rd) {
+    const lm = this.level.lightmap;
+    if (!lm || this.game.settings?.lighting === false) return null;
+    const p = this.player;
+    // Wren carries a little aether light; brighter when the mantle is up
+    if (p?.alive) lm.add(p.x, p.y - 8, p.mantle ? 70 : 54, R.aether[4], p.mantle ? 0.45 : 0.26);
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      if (e.state === "windup" && e.atk) {
+        const a = e.atk.a, u = Math.min(1, Math.max(0, (e.atk.tau + a.windup) / a.windup));
+        lm.add(e.x, e.y - 10, 40, a.color === "gold" ? R.seal[5] : R.hex[4], 0.15 + 0.3 * u);
+      }
+      const ft = e.atk?.flareAt != null ? (this.time - e.atk.flareAt) / 0.26 : 2;
+      if (ft >= 0 && ft <= 1) lm.add(e.x, e.y - 20, 80, e.atk.a.color === "gold" ? R.seal[6] : R.hex[5], 0.9 * Math.sin(ft * Math.PI));
+      if (e.burnT > 0) lm.add(e.x, e.y - 8, 40, R.seal[4], 0.4);
+    }
+    for (const q of this.projectiles) {
+      const c = q.mine || q.o ? (q.o?.kind === "arrow" ? R.seal[4] : R.aether[5]) : q.color === "gold" ? R.seal[5] : R.hex[4];
+      lm.add(q.x, q.y, q.vfx ? 44 : 30, c, q.vfx ? 0.55 : 0.4);
+    }
+    for (const k of this.pickups) if (k.weapon) lm.add(k.x, k.y - 6, 36, k.kind === "scroll" ? R.aether[4] : R.seal[4], 0.45);
+    for (const f of this.flashes ?? []) {
+      if (f.follow) [f.x, f.y] = f.follow();
+      lm.add(f.x, f.y, f.r, f.c, f.k * (1 - f.t / f.life));
+    }
+    this.lightGrid = lm.frame(rd.ox, rd.oy, W, H, this.lightGrid ?? {});
+    return this.lightGrid;
   }
 }
 

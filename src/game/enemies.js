@@ -22,6 +22,8 @@ import * as smallExplosion from "../../vendor/pixelfx/fx/explosions/small-explos
 import * as flamePillar from "../../vendor/pixelfx/fx/fire/flame-pillar.js";
 import * as runeCircle from "../../vendor/pixelfx/fx/arcane/rune-circle.js";
 import * as shieldBlock from "../../vendor/pixelfx/fx/impacts/shield-block.js";
+import * as burningFx from "../../vendor/pixelfx/fx/status/burning.js";
+import * as slowedFx from "../../vendor/pixelfx/fx/status/slowed.js";
 import { sparkle, createFx } from "../../vendor/pixelfx/core/index.js";
 import * as P from "./poses.js";
 import { drawBody, OUTFITS as SKINS } from "./body.js";
@@ -115,6 +117,7 @@ for (const T of Object.values(TYPES)) {
   }
 }
 
+const FLARE = 0.3; // how long before the blow the cross of light flashes (seconds)
 let uid = 0;
 export class Enemy {
   constructor(type, x, y, w) {
@@ -145,6 +148,7 @@ export class Enemy {
     if (!this.alive) return;
     this.h = w.level.heightAt(this.x, this.y);
     if (dt === 0) return; // time stopped
+    this.statusTick(dt, w);
     if (this.slowT > 0) { this.slowT -= dt; dt *= 0.4; }
     this.t += dt;
     this.flash = Math.max(0, this.flash - dt);
@@ -224,7 +228,7 @@ export class Enemy {
     this.atk = { a, tau: -a.windup, hit: false, shots: 0, glint: false, lastX: 0, att: { dmg: Math.round(a.dmg * this.dmgScale), color: a.color } };
     this.state = "windup";
     this.t = 0;
-    sfx(a.color === "gold" ? "teleGold" : "teleHex");
+    // (the warning sound now comes with the flare, just before the blow)
   }
   releaseToken(w) { if (this.token) { w.tokens++; this.token = false; } }
 
@@ -232,6 +236,11 @@ export class Enemy {
     const A = this.atk, a = A.a;
     A.tau += dt;
     const tau = A.tau;
+    // the flare: a cross of light, gold or magenta, FLARE seconds before the blow (ZZZ-style). That's the cue to act on
+    if (!A.flared && tau >= -Math.min(FLARE, a.windup * 0.8)) {
+      A.flared = true; A.flareAt = w.time;
+      sfx(a.color === "gold" ? "teleGold" : "teleHex");
+    }
     if (tau < -0.22) this.face = turnToward(this.face, toP, dt * 6); // lock in just before the strike
     if (!A.glint && tau > -0.24) { A.glint = true; }
     if (a.kind === "burst") return this.updateBurst(dt, w, A, toP);
@@ -361,6 +370,33 @@ export class Enemy {
     }
   }
 
+  /**
+   * The flare: a four-pointed cross of light at the weapon, opening and closing in about a quarter of a second,
+   * just before the blow. White core, gold or magenta arms, short diagonals: the "now!" of the fight.
+   */
+  drawFlare(rd, w) {
+    const A = this.atk;
+    if (!A?.flareAt || this.state === "hurt" || this.state === "stagger") return;
+    const t = (w.time - A.flareAt) / 0.26;
+    if (t < 0 || t > 1) return;
+    const col = A.a.color === "gold" ? GOLD : HEXC, s = Math.sin(t * Math.PI), big = this.T.boss ? 1.4 : 1;
+    const cx = this.x + Math.cos(this.face) * 9, cy = this.y - (this.T.boss ? 34 : 28) - this.h;
+    const L = Math.round((14 + 28 * s) * big), D = Math.round(L * 0.4);
+    const arm = (dx, dy, len, thick) => {
+      for (let i = 1; i <= len; i++) {
+        const k = 1 - i / (len + 1), x = cx + dx * i, y = cy + dy * i;
+        rd.put(x, y, k > 0.55 ? C.osso : col, Math.min(1, k * 1.6));
+        rd.light(x, y, col, 0.9 * k);
+        if (thick && i < len * 0.5) { rd.put(x + dy, y + dx, col, k); rd.put(x - dy, y - dx, col, k); }
+      }
+    };
+    arm(1, 0, L, true); arm(-1, 0, L, true); arm(0, 1, Math.round(L * 0.75), true); arm(0, -1, Math.round(L * 0.75), true);
+    for (const [dx, dy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) arm(dx, dy, D, false);
+    const p = rd.p; p.reset(); p.place(0, 0);
+    p.glow(cx, cy, 6 + 10 * s * big, col, 0.9);
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) rd.put(cx + i, cy + j, C.osso);
+  }
+
   // ------------------------------------------------------------ taking hits
   takeHit(w, h) {
     if (!this.alive || this.spawning) return;
@@ -413,7 +449,33 @@ export class Enemy {
     w.hitstop(0.12);
     this.stun = w.spawnFx(stunned, { x: this.x, y: this.y - 40, palette: RAMPS.seal.slice(0, 7), birds: ["#1a1422", "#ff3d7f", "#ffd0df", "#ffffff"], seed: this.id }, this.y + 1, { follow: () => [this.x, this.y - 40], dy: 41 });
   }
+  // ------------------------------------------------------------ status effects (from Wren's materials)
+  /** Set on fire: `dps` damage a second for `dur` seconds, flames on the body (pixelfx status/burning). */
+  ignite(w, dps, dur) {
+    this.burnT = Math.max(this.burnT ?? 0, dur); this.burnDps = Math.max(this.burnDps ?? 0, dps);
+    this.burnFx ??= w.spawnFx(burningFx, { x: this.x, y: this.y }, this.y + 3, { follow: () => [this.x, this.y], dy: 3 });
+  }
+  /** Chilled: slowed, with frost swirling around (pixelfx status/slowed). */
+  chill(w, dur) {
+    this.slowT = Math.max(this.slowT, dur);
+    this.chillT = Math.max(this.chillT ?? 0, dur);
+    this.chillFx ??= w.spawnFx(slowedFx, { x: this.x, y: this.y }, this.y + 3, { follow: () => [this.x, this.y], dy: 3 });
+  }
+  statusTick(dt, w) {
+    if (this.burnT > 0) {
+      this.burnT -= dt;
+      this.burnAcc = (this.burnAcc ?? 0) + this.burnDps * dt;
+      if (this.burnAcc >= 1 && this.alive) {
+        const n = Math.floor(this.burnAcc); this.burnAcc -= n;
+        this.hp -= n; w.number(this.x, this.y - 30, n, "n", this.h);
+        if (this.hp <= 0) this.die(w, { dir: 0 });
+      }
+      if (this.burnT <= 0) { this.burnFx?.fx.stop?.(); this.burnFx = null; this.burnDps = 0; }
+    }
+    if (this.chillT > 0) { this.chillT -= dt; if (this.chillT <= 0) { this.chillFx?.fx.stop?.(); this.chillFx = null; } }
+  }
   die(w, h) {
+    this.burnFx?.fx.stop?.(); this.chillFx?.fx.stop?.(); this.burnFx = this.chillFx = null;
     this.dropAttackFx();
     this.alive = false;
     this.gone = true;
@@ -453,25 +515,20 @@ export class Enemy {
       outline = a.color === "gold" ? GOLD : HEXC;
       // the glint: one bright beat just before the blow lands
       if (this.atk.tau > -0.26 && this.atk.tau < -0.18) flash = 0.6;
-      outlineK = this.atk.tau > -0.3 ? 1.2 : 0.5;
+      outlineK = this.atk.tau > -0.3 ? 1.6 : 0.9;
     }
     if (this.state === "stagger") outline = R.seal[3];
     const alpha = this.state === "spawn" ? Math.min(1, this.t / (AGGRO.spawn * 0.85)) : 1;
     const tint = w.timeStop > 0 ? [R.stone[7], 0.65] : this.slowT > 0 ? [R.aether[5], 0.3] : null;
+
     drawBody(rd, q, this.x, this.y, this.T.skin, { flash, outline, outlineK, alpha, tint });
     if (this.state === "windup" || (this.state === "strike" && this.atk.tau < 0.06)) {
       // the warning is a glow, not a zone: gold you may parry, magenta you must dodge. It swells as the blow nears
       const a = this.atk.a, col = a.color === "gold" ? GOLD : HEXC, u = Math.min(1, Math.max(0, (this.atk.tau + a.windup) / a.windup));
       const p = rd.p; p.reset(); p.place(0, 0);
-      p.glow(this.x, this.y - 20, 14 + u * 10, col, 0.25 + u * 0.55);
-      for (let i = 0; i < 3; i++) rd.light(this.x, this.y - 6 - i * 12, col, 0.3 + u * 0.5);
+      p.glow(this.x, this.y - 20, 12 + u * 8, col, 0.2 + u * 0.35);
     }
-    if ((this.state === "windup") && this.atk.tau > -0.26 && this.atk.tau < -0.1) {
-      const p = rd.p; p.reset(); p.place(0, 0);
-      const col = this.atk.a.color === "gold" ? GOLD : HEXC;
-      const gx = this.x + Math.cos(this.face) * 10, gy = this.y - 30;
-      sparkle(p, gx, gy, 7 * (1 - (this.atk.tau + 0.26) / 0.16), C.osso, col, 0.9);
-    }
+    this.drawFlare(rd, w);
     if (this.state === "spawn") {
       const p = rd.p; p.reset(); p.place(0, 0);
       const u = Math.min(1, this.t / AGGRO.spawn);

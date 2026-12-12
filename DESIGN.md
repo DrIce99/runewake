@@ -151,8 +151,8 @@ ricarica dopo 1.6 s (nemici) o 2 s (Wren) senza colpi.
 
 ## Telegrafi
 
-Niente più aree a terra: il nemico si accende di un bagliore oro (parabile) o magenta (solo schivabile) che cresce
-fino al colpo, più il lampo un attimo prima. La portata non si mostra: la schivata con gli i-frame fa il resto.
+Niente più aree a terra: 0.3 s prima del colpo (tipo Zenless) sull'arma del nemico si apre una croce di luce,
+oro se parabile, magenta se solo schivabile, col suono d'avviso; il nemico si accende di un bagliore leggero. La portata non si mostra: la schivata con gli i-frame fa il resto.
 Abilità (E, non passive) e supreme (Q) danno i-frame: 0.5 s e 1.1 s.
 
 ## Ritmo dei nemici
@@ -174,18 +174,28 @@ Sale del Pozzo: 2-3 nemici (fino a 5 in profondità) invece di 3-9; le ondate de
 ## Copertura di pixelfx
 
 L'obiettivo è usare tutti i 244 effetti della libreria (ora tutti in `vendor/pixelfx/fx`; nel bundle entrano solo
-quelli importati). In uso: 55. Prossimi candidati: `status/*` per gli effetti di stato (bruciato, congelato,
-avvelenato, rallentato...), `shadow/*` e `holy/*` per nuove abilità e supreme, `critters/*` e `weather/*` per dare
+quelli importati). In uso: 70 (gli incantesimi del grimorio, `status/burning`, `status/slowed`, `pickups/crystal-shard`).
+Prossimi candidati: altri `status/*`, `shadow/*` e `holy/*` per nuove abilità e supreme, `critters/*` e `weather/*` per dare
 vita a città e Pozzo, `transitions/*` per i passaggi di scena, `ui/*` per numeri e combo, `water/*` per la città,
 `pickups/*` per forzieri e drop, `moves/*` come riferimento per nuove mosse.
 
 ## Luce e ombre
 
-- Ombre statiche: ogni lampada traccia la visibilità su una griglia di 4 px fino ai muri e ai pilastri (e al terreno
-  due gradini più alto) e la interpola: le pozze di luce hanno penombre retinate. Le sale grandi del Pozzo hanno pilastri.
+- Luce vera (alla Godot, `src/engine/lighting.js`): ogni scena ha una luce ambiente scura e una mappa di luce a celle
+  di 4 px. Il colore di ogni pixel viene *moltiplicato* per (ambiente + luce), interpolato e retinato: le lampade
+  illuminano davvero ciò che toccano invece di dipingerci sopra. Le luci statiche tracciano raggi fino a muri,
+  blocchi e terreno più alto (ombre nette); ogni frame si aggiungono le luci dinamiche: l'aura di Wren, i nemici
+  che caricano, la croce d'avviso, nemici in fiamme, proiettili, pickup, lampi degli impatti.
 - Ombre dinamiche: chi sta vicino a una lampada proietta un cuneo d'ombra in direzione opposta, più lungo quanto più
   è lontano, più scuro quanto più la luce è forte; contano le due lampade più forti, con un leggero tremolio. L'ombra
   scurisce il colore e blocca la luce della lampada in quel punto. Si disattiva in Impostazioni > Gioco.
+
+## Città
+
+Velgrim sale su una collina in cinque livelli dai bordi irregolari: Città bassa col Mercato e la casa di Wren (0),
+l'Anello di mezzo attorno al Pozzo (1), i quartieri Ovest ed Est (2), l'Alto Rintocco con l'Arena (3) e il Belvedere (4).
+Le strade curvano da piazza a piazza e salgono con scalinate; gli edifici sono forme composte (a L, a T, a gradoni)
+generate con un seme fisso, mai sopra una strada né a cavallo di un dislivello.
 
 ## Mappa
 

@@ -5,6 +5,8 @@ import { ACTIONS, DEFAULT_BINDINGS, codeLabel } from "./engine/input.js";
 import { MOVES, COUNTERS, DEFAULT_COUNTER, CHARGED, DEFAULT_CHARGED, CHARGE_LEVELS, POSTURES, SKILLS, ULTS, MAX_LEVEL, xpFor } from "./game/moves.js";
 import { drawMap, explored } from "./minimap.js";
 import { WEAPONS, WEAPON_MAX, wxpFor, equipped } from "./game/weapons.js";
+import { SPELLS, SPELL_IDS, spellSlots, book } from "./game/spells.js";
+import { MATERIALS, MATERIAL_SLOTS, RARITY, bag } from "./game/materials.js";
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
@@ -52,6 +54,7 @@ export class UI {
       : this.game.save.loadout.skill === "mantello" ? (p.mantle ? "Mantello on" : "Mantello") : (sk.short ?? sk.name.split(" ")[0]);
     if (this.skillLabel !== label) { this.skillLabel = label; $("#skill span").textContent = label; }
     $("#skill").classList.toggle("ready", sk ? (sk.passive ? true : p.aether >= sk.cost) : false);
+    this.spellBar(p);
     // the weapon in hand, its level, and the swap key (dim when there's no second weapon)
     const eq = equipped(this.game.save), alt = this.game.save.equip?.alt;
     const wl = `${eq.def.name.split(" ")[0]} ${eq.st.level}`;
@@ -106,6 +109,57 @@ export class UI {
       ctx.putImageData(img, 0, 0);
       m.querySelector("[data-a=back]").onclick = () => { sfx("ui"); this.closeMenu(); };
     });
+  }
+  /**
+   * The grimoire: the pages you've learned, and the slots where you memorize them (cast with 1-4). Click a slot to
+   * pick it, then "Memorizza" on a page puts that spell there.
+   */
+  grimoire(back = null) {
+    const g = this.game, sv = g.save, b = book(sv), n = spellSlots(sv.level);
+    this.grimSlot = Math.min(this.grimSlot ?? 0, n - 1);
+    const slots = [0, 1, 2, 3].map((i) => {
+      if (i >= n) return `<button class="slot locked" disabled><kbd>${this.key("spell" + (i + 1))}</kbd> Dal livello ${i === 2 ? 5 : 10}</button>`;
+      const id = b.slots[i], s = SPELLS[id];
+      return `<button class="slot ${this.grimSlot === i ? "sel" : ""}" data-gs="${i}"><kbd>${this.key("spell" + (i + 1))}</kbd> ${s ? s.name : "vuoto"}</button>`;
+    }).join("");
+    const pages = SPELL_IDS.map((id) => {
+      const s = SPELLS[id], known = b.known.includes(id);
+      if (!known) return `<div class="entry locked"><h5>Pagina vuota</h5><button class="act" disabled>Da trovare</button><p>${s.found}.</p></div>`;
+      const at = b.slots.indexOf(id), mem = at !== -1 && at < n;
+      const btn = mem ? `<span class="acts"><button class="act" disabled>Tasto ${this.key("spell" + (at + 1))}</button><button class="act" data-forget="${id}">Togli</button></span>` : `<button class="act equip" data-mem="${id}">Memorizza</button>`;
+      return `<div class="entry ${mem ? "on" : ""}"><h5>${s.name} <span class="meta">${s.el}, ${s.cost} Etere, ${s.cd} s</span></h5>${btn}<p>${s.desc}</p></div>`;
+    }).join("");
+    this.openMenu("grimoire", `
+      <h3>Grimorio</h3>
+      <p class="sub">Pagine imparate: ${b.known.length} di ${SPELL_IDS.length}. Le pergamene si trovano in casa, nel Pozzo e nell'Arena.</p>
+      <div class="slots">${slots}</div>
+      <p class="hint">Scegli uno slot, poi memorizza un incantesimo. Gli incantesimi memorizzati si lanciano coi tasti ${this.key("spell1")}-${this.key("spell4")}: costano Etere e hanno un tempo di ricarica.</p>
+      <div class="catalog">${pages}</div>
+      <nav class="row"><button data-a="back">Chiudi ${this.kbd("grimoire")}</button></nav>`, (m) => {
+      const again = () => { g.persist(); this.grimoire(back); };
+      m.querySelectorAll("[data-gs]").forEach((el) => (el.onclick = () => { this.grimSlot = Number(el.dataset.gs); sfx("ui"); again(); }));
+      m.querySelectorAll("[data-mem]").forEach((el) => (el.onclick = () => {
+        const id = el.dataset.mem, old = b.slots.indexOf(id);
+        if (old !== -1) b.slots[old] = null;
+        b.slots[this.grimSlot] = id; sfx("confirm"); again();
+      }));
+      m.querySelectorAll("[data-forget]").forEach((el) => (el.onclick = () => { b.slots[b.slots.indexOf(el.dataset.forget)] = null; sfx("ui"); again(); }));
+      m.querySelector("[data-a=back]").onclick = () => { sfx("ui"); back ? back() : this.closeMenu(); };
+    });
+  }
+  /** The memorized spells under the abilities: key, name, and a cooldown that drains. */
+  spellBar(p) {
+    const sv = this.game.save, b = book(sv), n = spellSlots(sv.level), el = this.spellsEl ??= document.getElementById("spells");
+    const sig = b.slots.slice(0, n).join(",");
+    if (this.spellSig !== sig) {
+      this.spellSig = sig;
+      el.innerHTML = b.slots.slice(0, n).map((id, i) => id ? `<div class="sp" data-id="${id}"><kbd>${this.key("spell" + (i + 1))}</kbd><span>${SPELLS[id].name.split(" ").at(-1)}</span><i></i></div>` : "").join("");
+    }
+    for (const d of el.children) {
+      const id = d.dataset.id, s = SPELLS[id], cd = p.spellCd?.[id] ?? 0;
+      d.querySelector("i").style.height = `${(cd / s.cd) * 100}%`;
+      d.classList.toggle("ready", cd <= 0 && p.aether >= s.cost);
+    }
   }
   keyLabels() {
     const b = this.game.settings.bindings, sig = JSON.stringify(b);
@@ -222,7 +276,7 @@ export class UI {
     if (this.dialogQ || g.trans) return;
     // keys inside the equipment screen: Q/E (or arrows) change tab, 1-4 pick a combo slot
     if (open && kind === "forge" && this.forgeArgs) {
-      const tabs = ["weapons", "combo", "charged", "counter", "skill", "ult"], i = tabs.indexOf(this.forgeTab);
+      const tabs = ["weapons", "materials", "combo", "charged", "counter", "skill", "ult"], i = tabs.indexOf(this.forgeTab);
       const step = e.code === "KeyQ" || e.code === "ArrowLeft" ? -1 : e.code === "KeyE" || e.code === "ArrowRight" ? 1 : 0;
       if (step) { stop(); this.forgeTab = tabs[(i + step + tabs.length) % tabs.length]; sfx("ui"); return this.forge(...this.forgeArgs); }
       const n = /^Digit([1-4])$/.exec(e.code)?.[1];
@@ -252,6 +306,7 @@ export class UI {
     };
     if (is("pause")) return toggle("pause", () => this.pause());
     if (is("map")) return toggle("map", () => this.map());
+    if (is("grimoire")) return toggle("grimoire", () => this.grimoire());
     if (is("gear")) return toggle("forge", () => { this.menuKind = "play"; this.forge(false, null); });
     if (is("settings")) return toggle("settings", () => { this.menuKind = "play"; this.settings(() => this.closeMenu()); });
     if (is("archive")) return toggle("archive", () => this.archive(null));
@@ -409,12 +464,14 @@ export class UI {
         <button data-a="forge">Equipaggiamento ${this.kbd("gear")}</button>
         <button data-a="settings">Comandi e impostazioni ${this.kbd("settings")}</button>
         <button data-a="archive">Archivio dei frammenti ${this.kbd("archive")}</button>
+        <button data-a="grimoire">Grimorio ${this.kbd("grimoire")}</button>
         ${inRun ? `<button data-a="leave">Abbandona e torna in città</button>` : ""}
       </nav>
       <p class="keys"><span>${this.kbd("map")} mappa</span><span>${this.kbd("hud")} interfaccia</span><span>${this.kbd("fullscreen")} schermo intero</span><span>${this.kbd("screenshot")} foto</span></p>`, (m) => {
       m.querySelector("[data-a=resume]").onclick = () => { sfx("ui"); this.closeMenu(); };
       m.querySelector("[data-a=settings]").onclick = () => { sfx("ui"); this.settings(() => this.pause2()); };
       m.querySelector("[data-a=archive]").onclick = () => this.archive(() => this.pause2());
+      m.querySelector("[data-a=grimoire]").onclick = () => { sfx("ui"); this.grimoire(() => this.pause2()); };
       m.querySelector("[data-a=forge]").onclick = () => { sfx("ui"); this.forge(false, () => this.pause2()); };
       m.querySelector("[data-a=leave]")?.addEventListener("click", () => { this.closeMenu(); this.game.goto("city", this.game.world.scene.name); });
     });
@@ -451,7 +508,23 @@ export class UI {
     const tab = this.forgeTab, again = () => this.forge(atForge, back);
     const need = L >= MAX_LEVEL ? "livello massimo" : `${sv.xp} su ${xpFor(L)} esperienza`;
     let body = "";
-    if (tab === "weapons") {
+    if (tab === "materials") {
+      const mb = bag(sv), n = MATERIAL_SLOTS(L);
+      this.matSlot = Math.min(this.matSlot ?? 0, n - 1);
+      const slots = [0, 1, 2, 3].map((i) => i >= n ? `<button class="slot locked" disabled>Dal livello 8</button>`
+        : `<button class="slot ${this.matSlot === i ? "sel" : ""}" data-ms="${i}">${MATERIALS[mb.equip[i]]?.name ?? "vuoto"}</button>`).join("");
+      // owned, one entry per kind (with how many), the equipped ones marked
+      const counts = {};
+      for (const id of mb.owned) counts[id] = (counts[id] ?? 0) + 1;
+      const ids = Object.keys(counts).sort((a, b) => MATERIALS[b].rarity - MATERIALS[a].rarity);
+      const entries = ids.map((id) => {
+        const m = MATERIALS[id], on = mb.equip.slice(0, n).filter((x) => x === id).length, free = counts[id] - on;
+        const btn = `<span class="acts">${free > 0 ? `<button class="act equip" data-meq="${id}">Equipaggia</button>` : ""}${on ? `<button class="act" data-mun="${id}">Togli</button>` : ""}</span>`;
+        return `<div class="entry ${on ? "on" : ""} rar${m.rarity}"><h5>${m.name} <span class="meta">${RARITY[m.rarity]}${counts[id] > 1 ? `, x${counts[id]}` : ""}${on ? ", equipaggiato" : ""}</span></h5>${btn}<p>${m.desc}</p></div>`;
+      }).join("");
+      body = `<div class="slots">${slots}</div><p class="hint">I materiali cadono dagli Hexborn (il Custode ne lascia sempre uno buono). Scegli uno slot, poi equipaggia. Gli effetti si sommano.</p>
+        <div class="catalog">${entries || `<p class="hint">Ancora nessun materiale.</p>`}</div>`;
+    } else if (tab === "weapons") {
       const ids = Object.keys(WEAPONS), eq = sv.equip;
       const entries = ids.map((id) => {
         const d = WEAPONS[id], st = sv.weapons[id];
@@ -517,6 +590,7 @@ export class UI {
       <p class="sub">Livello ${L}, ${need}. Frammenti: ${sv.shards}. In mano: ${WD.name}, livello ${WL}.</p>
       <div class="tabs" role="tablist"><kbd class="tabkey">Q</kbd>
         <button class="tab" role="tab" data-tab="weapons" aria-selected="${tab === "weapons"}">Armi</button>
+        <button class="tab" role="tab" data-tab="materials" aria-selected="${tab === "materials"}">Materiali</button>
         <button class="tab" role="tab" data-tab="combo" aria-selected="${tab === "combo"}">Combo</button>
         <button class="tab" role="tab" data-tab="charged" aria-selected="${tab === "charged"}">Caricato</button>
         <button class="tab" role="tab" data-tab="counter" aria-selected="${tab === "counter"}">Contrattacco</button>
@@ -536,6 +610,9 @@ export class UI {
       }));
       m.querySelectorAll("[data-move]").forEach((b) => (b.onclick = () => { WS.combo[this.forgeSlot] = b.dataset.move; save(); }));
       m.querySelector("[data-clear]")?.addEventListener("click", () => { WS.combo = WS.combo.slice(0, this.forgeSlot); save(); });
+      m.querySelectorAll("[data-ms]").forEach((b) => (b.onclick = () => { this.matSlot = Number(b.dataset.ms); sfx("ui"); again(); }));
+      m.querySelectorAll("[data-meq]").forEach((b) => (b.onclick = () => { bag(sv).equip[this.matSlot] = b.dataset.meq; g.refreshStats(); save(); }));
+      m.querySelectorAll("[data-mun]").forEach((b) => (b.onclick = () => { const e = bag(sv).equip, i = e.indexOf(b.dataset.mun); if (i !== -1) e[i] = null; g.refreshStats(); save(); }));
       m.querySelectorAll("[data-main]").forEach((b) => (b.onclick = () => { const id = b.dataset.main; if (sv.equip.alt === id) sv.equip.alt = sv.equip.main; sv.equip.main = id; this.forgeSlot = 0; save(); }));
       m.querySelectorAll("[data-alt]").forEach((b) => (b.onclick = () => { sv.equip.alt = b.dataset.alt; save(); }));
       m.querySelector("[data-unalt]")?.addEventListener("click", () => { sv.equip.alt = null; save(); });

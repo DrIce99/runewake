@@ -2,9 +2,15 @@
 import { Level, K, T, E } from "../engine/level.js";
 import { Box, drawBox, lamp, npcBlock, townsperson, portal, well, door, gate } from "./props.js";
 import { Enemy } from "./enemies.js";
-import { Pickup, WeaponPickup } from "./pickups.js";
+import { Pickup, WeaponPickup, ScrollPickup, MaterialPickup } from "./pickups.js";
+import { rollMaterial, MATERIALS } from "./materials.js";
 import { unowned } from "./weapons.js";
 
+/** A spell scroll from a pool: one not known yet if possible (a known one refills Etere). */
+function scrollDrop(game, pool) {
+  const known = game.save.spells?.known ?? [], fresh = pool.filter((id) => !known.includes(id));
+  return fresh.length ? fresh[Math.floor(Math.random() * fresh.length)] : pool[Math.floor(Math.random() * pool.length)];
+}
 /** Pick a weapon to drop from a pool: one not owned yet if possible, else one you have (it becomes experience). */
 function weaponDrop(game, pool) {
   const fresh = unowned(game.save).filter((id) => pool.includes(id));
@@ -76,9 +82,13 @@ export function buildHome(game, from) {
   table.extra = (rd, w) => { rd.put(172, 116, R.aether[5]); rd.put(173, 116, R.aether[6]); const p = rd.p; p.reset(); p.place(0, 0); p.glow(172.5, 116, 10, R.aether[5], 0.4); };
   const props = [bed, shelf, desk, forge, table, door(176, 226)];
   const spawn = from === "city" ? { x: 176, y: 212, face: -Math.PI / 2 } : { x: 60, y: 96, face: Math.PI / 2 };
+  // the first scroll waits on the bookshelf until it's read
+  const firstScroll = !(game.save.spells?.known ?? []).includes("cura") && !game.save.found?.homeScroll;
   return {
     name: "home", title: "Casa di Wren", subtitle: "Via Ferrolume, 9", level, props, spawn, hub: true,
+    onEnter: firstScroll ? (w) => w.pickups.push(new ScrollPickup("cura", 220, 56, () => { game.save.found.homeScroll = true; game.persist(); })) : null,
     interactables: [
+      { x: 220, y: 44, r: 20, label: "Grimorio", action: (game) => game.ui.grimoire() },
       { x: 176, y: 220, r: 22, label: "Esci in città", action: (game) => game.goto("city", "home") },
       { x: 296, y: 64, r: 24, label: "Archivio dei frammenti", action: (game) => game.ui.archive() },
       { x: 300, y: 196, r: 24, label: "Forgia: combo, abilità e suprema", action: (game) => game.ui.forge(true) },
@@ -88,61 +98,156 @@ export function buildHome(game, from) {
 }
 
 // =================================================================== CITY
+// =================================================================== CITY
+// Velgrim climbs a hill in five levels: the Lower Town by the south wall (0), the Middle Ring around the Well (1),
+// the West and East quarters (2), the Alto Rintocco with the Arena (3) and the Belvedere tower (4). The edges of
+// every level are irregular (wobbly ellipses), streets bend from square to square, and buildings are composite
+// shapes (an L, a T, a block with a wing). Streets climb with flights of stairs (they rise to the north).
 export function buildCity(game, from) {
-  const W = 64, H = 46, g = grid(W, H, K.FLOOR);
-  // Velgrim is built in steps: the Alto Rintocco up north (2 steps), two garden terraces (1 step), the streets below
-  g.raise(0, 0, W - 1, 13, 2);
-  g.raise(0, 16, 14, 27, 1);
-  g.raise(50, 17, W - 1, 29, 1);
+  const W = 96, H = 76, g = grid(W, H, K.FLOOR), R0 = rng(4242);
+  const E = g.elev;
+  /** A level: a wobbly ellipse, everything inside raised to at least e. */
+  const level = (cx, cy, rx, ry, e, seed) => {
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const a = Math.atan2((y - cy) / ry, (x - cx) / rx), wob = 1 + 0.14 * Math.sin(a * 3 + seed) + 0.08 * Math.sin(a * 7 + seed * 2.3);
+      if (((x + 0.5 - cx) / rx) ** 2 + ((y + 0.5 - cy) / ry) ** 2 < wob * wob && E[y * W + x] < e) E[y * W + x] = e;
+    }
+  };
+  level(48, 40, 40, 17, 1, 1.3); level(22, 30, 18, 14, 1, 2.1); level(76, 31, 18, 13, 1, 0.4); // Middle Ring
+  level(19, 20, 15, 11, 2, 3.7); level(78, 19, 15, 10, 2, 5.1);                                 // West and East quarters
+  level(48, 13, 21, 9, 3, 0.9); level(36, 9, 10, 6, 3, 2.6);                                    // Alto Rintocco
+  level(66, 8, 6, 5, 4, 1.7);                                                                    // Belvedere
+  for (let x = 0; x < W; x++) { E[x] = Math.max(E[x], 3); E[W + x] = Math.max(E[W + x], 3); }
+
+  // keep-clear: streets, squares, the ground around stairs; nothing gets built there
+  const clear = new Uint8Array(W * H);
+  const clr = (x, y, r = 2) => { for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) { const X = x + i, Y = y + j; if (X >= 0 && Y >= 0 && X < W && Y < H) clear[Y * W + X] = 1; } };
+  const street = (pts, r = 2) => {
+    for (let k = 0; k + 1 < pts.length; k++) {
+      const [x0, y0] = pts[k], [x1, y1] = pts[k + 1], n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2);
+      for (let s = 0; s <= n; s++) clr(Math.round(x0 + ((x1 - x0) * s) / n), Math.round(y0 + ((y1 - y0) * s) / n), r);
+    }
+  };
+  const square = (cx, cy, rx, ry) => { for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (((x + 0.5 - cx) / rx) ** 2 + ((y + 0.5 - cy) / ry) ** 2 < 1) { clear[y * W + x] = 1; g.set(x, y, K.ALT); } };
+
+  /**
+   * A flight of stairs climbing north at columns x0..x1 from level lo (south) to hi (north), its top edge at row y:
+   * the ground around is squared off so the steps meet straight edges.
+   */
+  const flight = (x0, x1, y, lo, hi) => {
+    const n = hi - lo;
+    for (let x = x0 - 1; x <= x1 + 1; x++) {
+      for (let j = y - 3; j <= y; j++) if (j >= 0) E[j * W + x] = hi;
+      for (let j = y + 1; j <= y + 3; j++) if (j < H) E[j * W + x] = lo;
+    }
+    g.stairs(x0, x1, y + 2 - n, lo, n);
+    street([[x0 + (x1 - x0) / 2, y - 3], [x0 + (x1 - x0) / 2, y + 4]], Math.ceil((x1 - x0) / 2) + 1);
+  };
+
+  // the streets: Wren's door in the Lower Town, up to the Well square, then to both quarters and the Alto
+  square(48, 41, 9, 5);                    // the Well square (Middle Ring)
+  square(26, 63, 7, 4);                    // the Market (Lower Town)
+  square(48, 12, 8, 4);                    // the Arena forecourt (Alto Rintocco)
+  square(19, 21, 5, 3); square(78, 20, 5, 3);
+  street([[70, 65], [60, 66], [52, 60], [48, 50]]);
+  street([[26, 63], [36, 58], [44, 56], [48, 48]]);
+  street([[48, 41], [36, 38], [26, 33], [20, 25]]);
+  street([[48, 41], [60, 38], [72, 33], [78, 24]]);
+  street([[48, 37], [48, 20], [48, 14]]);
+  street([[20, 21], [30, 16], [38, 12], [44, 12]]);
+  street([[78, 20], [68, 15], [58, 12], [52, 12]]);
+  street([[52, 12], [62, 11], [66, 9]], 1);
+  street([[12, 60], [26, 63]]); street([[84, 62], [70, 64]]); street([[86, 44], [72, 40]]); street([[8, 42], [22, 38]]);
+
+  // flights where the streets climb (edges squared off around each)
+  const edgeRow = (x, from) => { let y = from; while (y > 2 && E[(y - 1) * W + x] <= E[y * W + x]) y--; return y - 1; };
+  const autoFlight = (x0, x1, yGuess) => {
+    // find the edge just north of yGuess on the middle column, and the levels on both sides
+    const xm = Math.round((x0 + x1) / 2), ye = edgeRow(xm, yGuess), hi = E[ye * W + xm], lo = E[(ye + 1) * W + xm];
+    if (hi > lo) flight(x0, x1, ye, lo, hi);
+  };
+  autoFlight(46, 50, 56);   // Lower Town -> Middle Ring, the main stair
+  autoFlight(10, 12, 58);   // west, from the Market
+  autoFlight(82, 84, 58);   // east, from the docks
+  autoFlight(46, 50, 30);   // Middle Ring -> Alto Rintocco, the grand stair
+  autoFlight(19, 21, 34);   // Middle Ring -> West quarter
+  autoFlight(77, 79, 34);   // Middle Ring -> East quarter
+  autoFlight(36, 37, 20);   // West quarter -> Alto
+  autoFlight(62, 63, 20);   // East quarter -> Alto
+  autoFlight(65, 67, 16);   // Alto -> Belvedere
+
+  // the outer walls (after the levels: they stand on whatever is there)
   g.rect(0, 0, W - 1, 1, K.WALL, 26);
   g.rect(0, 0, 0, H - 1, K.WALL, 26);
   g.rect(W - 1, 0, W - 1, H - 1, K.WALL, 26);
   g.rect(0, H - 1, W - 1, H - 1, K.WALL, 10);
-  // the plaza around the well
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (((x + 0.5 - 32) / 10) ** 2 + ((y + 0.5 - 24) / 7) ** 2 < 1) g.set(x, y, K.ALT);
-  const blocks = [
-    [5, 4, 14, 10, 48], [44, 3, 58, 11, 72], [19, 4, 26, 9, 56], [30, 3, 38, 8, 64], [5, 17, 12, 25, 40],
-    [17, 32, 25, 38, 56], [39, 32, 47, 38, 48], [52, 19, 59, 27, 64], [5, 32, 12, 39, 48], [52, 33, 59, 40, 40],
-  ];
-  for (const [x0, y0, x1, y1] of blocks) g.rect(x0 - 1, y0 - 1, x1 + 1, y1 + 1, K.EDGE);
-  for (const [x0, y0, x1, y1, h] of blocks) g.rect(x0, y0, x1, y1, K.BLOCK, h);
-  // stairs: three flights down from the Alto Rintocco, one up to each garden
-  g.stairs(9, 11, 13, 0, 2);
-  g.stairs(29, 33, 13, 0, 2);
-  g.stairs(50, 52, 13, 0, 2);
-  g.stairs(7, 9, 28, 0, 1);
-  g.stairs(54, 56, 30, 0, 1);
-  const lights = [];
-  const props = [];
-  const lampAt = (x, y) => { props.push(lamp(x, y)); lights.push({ x: x + 0.5, y: y - 4, r: 40, c: R.aether[4], k: 0.5 }); };
-  for (const x of [104, 216, 328, 440, 600, 664, 776, 888]) lampAt(x, 13 * T + 4);
-  for (const [x, y] of [[22 * T, 20 * T], [42 * T, 20 * T], [22 * T, 29 * T], [42 * T, 29 * T], [30 * T, 42 * T], [48 * T, 42 * T], [3 * T, 21 * T], [61 * T, 23 * T]]) lampAt(x, y);
-  lights.push({ x: 512, y: 380, r: 70, c: R.hex[2], k: 0.45 });
-  lights.push({ x: 824, y: 200, r: 60, c: R.seal[3], k: 0.35 });
-  const level = new Level({
-    w: W, h: H, theme: "city", kinds: g.kinds, heights: g.heights, elev: g.elev, lights,
-    conduits: [{ x0: 32, y0: 252, x1: W * T - 32, y1: 256 }, { x0: 510, y0: 44, x1: 514, y1: 252 }, { x0: 510, y0: 500, x1: 514, y1: 712 }],
+
+  // buildings: composite shapes, on one level each, never on a street or across an edge
+  const free = (x0, y0, x1, y1) => {
+    if (x0 < 2 || y0 < 3 || x1 > W - 3 || y1 > H - 3) return false;
+    const e = E[y0 * W + x0];
+    for (let y = y0 - 1; y <= y1 + 1; y++) for (let x = x0 - 1; x <= x1 + 1; x++) {
+      const k = g.get(x, y);
+      if (clear[y * W + x] || E[y * W + x] !== e || (k !== K.FLOOR && k !== K.EDGE)) return false;
+    }
+    return true;
+  };
+  const blocks = [];
+  const put = (rects, h) => {
+    for (const [x0, y0, x1, y1] of rects) for (let y = y0 - 1; y <= y1 + 1; y++) for (let x = x0 - 1; x <= x1 + 1; x++) if (g.get(x, y) === K.FLOOR) g.set(x, y, K.EDGE);
+    for (const [x0, y0, x1, y1] of rects) g.rect(x0, y0, x1, y1, K.BLOCK, h);
+    blocks.push(rects);
+  };
+  put([[66, 59, 74, 63], [72, 57, 74, 58]], 48); // Wren's house: the door is on its south face
+  for (let tries = 0; tries < 2600 && blocks.length < 46; tries++) {
+    const x0 = R0.int(2, W - 12), y0 = R0.int(3, H - 10), w = R0.int(4, 9), d = R0.int(3, 6);
+    const main = [x0, y0, x0 + w - 1, y0 + d - 1];
+    if (!free(...main)) continue;
+    const rects = [main], shape = R0.int(0, 3);
+    // an L (a wing at one end), a T (a wing in the middle), or a stepped block
+    if (shape === 1) { const wx = R0.int(0, 1) ? main[0] : main[2] - 2; const wing = [wx, main[3] + 1, wx + 2, main[3] + R0.int(2, 4)]; if (free(...wing)) rects.push(wing); }
+    else if (shape === 2) { const mx = Math.floor((main[0] + main[2]) / 2) - 1; const wing = [mx, main[1] - R0.int(2, 3), mx + 2, main[1] - 1]; if (free(...wing)) rects.push(wing); }
+    else if (shape === 3) { const st = [main[2] + 1, main[1] + 1, main[2] + R0.int(2, 3), main[3]]; if (free(...st)) rects.push(st); }
+    put(rects, [40, 48, 56, 64, 72][R0.int(0, 4)]);
+  }
+  // Wren's house in the Lower Town (door on its south face) and the Arena, a great hall on the Alto Rintocco
+  put([[39, 3, 57, 7], [42, 2, 54, 2]], 80);
+
+  const lights = [], props = [];
+  const lampAt = (x, y, c = R.aether[4]) => { props.push(lamp(x, y)); lights.push({ x: x + 0.5, y: y - 4, r: 44, c, k: 0.55 }); };
+  // lamps along the streets, every few tiles, on free ground
+  const lampSpots = [[44, 56], [52, 56], [62, 60], [36, 58], [30, 60], [40, 38], [56, 38], [30, 34], [66, 35], [45, 24], [51, 24], [26, 18], [72, 17],
+    [42, 14], [55, 14], [20, 26], [77, 26], [14, 60], [80, 62], [70, 66], [60, 44], [36, 44], [64, 10], [84, 44], [12, 42]];
+  for (const [x, y] of lampSpots) if (!g.get(x, y) || g.get(x, y) === K.FLOOR || g.get(x, y) === K.ALT) lampAt(x * T + 8, y * T + 8);
+  lights.push({ x: 48 * T + 8, y: 41 * T, r: 80, c: R.hex[2], k: 0.5 });    // the Well's glow
+  lights.push({ x: 48 * T + 8, y: 9 * T, r: 70, c: R.seal[3], k: 0.45 });   // the Arena gate
+  lights.push({ x: 26 * T, y: 63 * T, r: 70, c: R.seal[2], k: 0.4 });       // the Market's braziers
+
+  const lvl = new Level({
+    w: W, h: H, theme: "city", kinds: g.kinds, heights: g.heights, elev: E, lights,
+    conduits: [{ x0: 40 * T, y0: 48 * T, x1: 56 * T, y1: 48 * T + 4 }, { x0: 48 * T - 2, y0: 14 * T, x1: 48 * T + 2, y1: 36 * T }],
   });
-  props.push(well(512, 392));
-  props.push(door(160, 176));
-  props.push(gate(824, 194));
+  const homeX = 70 * T + 8, homeY = 65 * T;
+  props.push(well(48 * T + 8, 41 * T + 8));
+  props.push(door(homeX, homeY - 10));
+  props.push(gate(48 * T + 8, 8 * T + 2));
   const npcs = [
-    ["mira", 760, 202, C.sigillo], ["ottone", 560, 404, C.hexm], ["lume", 330, 270, R.aether[5]], ["sera", 720, 548, R.seal[4]], ["bimbo", 420, 450, R.aether[5]],
+    ["mira", 52 * T, 12 * T + 8, C.sigillo], ["ottone", 54 * T, 42 * T, C.hexm], ["lume", 24 * T, 21 * T, R.aether[5]], ["sera", 26 * T, 62 * T, R.seal[4]], ["bimbo", 60 * T, 61 * T, R.aether[5]],
   ];
   const inter = [
-    { x: 160, y: 186, r: 22, label: "Entra in casa", action: (game) => game.goto("home", "city") },
-    { x: 824, y: 204, r: 26, label: "Entra nell'Arena del Rintocco (ondate)", action: (game) => game.goto("arena") },
-    { x: 512, y: 404, r: 32, label: "Scendi nel Pozzo di Velgrim (dungeon)", action: (game) => game.goto("dungeon", 1) },
+    { x: homeX, y: homeY, r: 22, label: "Entra in casa", action: (game) => game.goto("home", "city") },
+    { x: 48 * T + 8, y: 9 * T + 12, r: 26, label: "Entra nell'Arena del Rintocco (ondate)", action: (game) => game.goto("arena") },
+    { x: 48 * T + 8, y: 42 * T + 4, r: 32, label: "Scendi nel Pozzo di Velgrim (dungeon)", action: (game) => game.goto("dungeon", 1) },
   ];
-  for (const [id, x, y, tint] of npcs) {
+  for (const [id, x, y] of npcs) {
     props.push(townsperson(x, y, id, NPCS[id].name, id === "mira" ? { pose: { weapon: "spear", fx: 7, fy: -22, sa: -1.45, bx: 3, by: -26, two: false } } : {}));
     inter.push({ x, y: y + 4, r: 24, label: `Parla con ${NPCS[id].name}`, action: talk(id) });
   }
-  const spawn = from === "home" ? { x: 160, y: 196, face: Math.PI / 2 } : from === "arena" ? { x: 824, y: 212, face: Math.PI / 2 } : from === "dungeon" ? { x: 512, y: 424, face: Math.PI / 2 } : { x: 160, y: 196, face: Math.PI / 2 };
-  const scene = { name: "city", title: "Velgrim", subtitle: "Quartiere del Rintocco", level, props, interactables: inter, spawn, hub: true };
+  const spawn = from === "arena" ? { x: 48 * T + 8, y: 10 * T + 12, face: Math.PI / 2 } : from === "dungeon" ? { x: 48 * T + 8, y: 44 * T, face: Math.PI / 2 } : { x: homeX, y: homeY + 10, face: Math.PI / 2 };
+  const scene = { name: "city", title: "Velgrim", subtitle: "Quartiere del Rintocco", level: lvl, props, interactables: inter, spawn, hub: true };
   if (!game.save.weapons?.lancia && !game.save.found?.cityLance) {
-    // a spear forgotten in the farthest corner of the quarter: a reward for exploring (the map shows it once seen)
-    const far = farthestTile(level, 10, 12);
+    // a spear forgotten in the farthest corner of the city: a reward for exploring (the map shows it once seen)
+    const far = farthestTile(lvl, Math.floor(homeX / T), Math.floor((homeY + 10) / T));
     scene.onEnter = (w) => w.pickups.push(new WeaponPickup("lancia", far.x * T + 8, far.y * T + 10, () => { game.save.found.cityLance = true; game.persist(); }));
   }
   return scene;
@@ -240,6 +345,8 @@ export function buildArena(game) {
       // the Arena's weapons: the bow after wave 3, the hammer after wave 6, then one every few waves
       const pool = this.wave >= 6 ? ["arco", "martello"] : ["arco"];
       if (this.wave === 3 || this.wave === 6 || (this.wave > 6 && this.wave % 4 === 0)) w.pickups.push(new WeaponPickup(this.wave === 6 ? "martello" : weaponDrop(game, pool), center.x + 40, center.y));
+      // the Arena's scrolls: after waves 2, 5, 8...
+      if (this.wave % 3 === 2) w.pickups.push(new ScrollPickup(scrollDrop(game, ["tornado", "scudo", "tempesta"]), center.x - 40, center.y));
       this.setExit(w, true);
       game.checkStory({ wave: this.wave });
     },
@@ -261,6 +368,8 @@ function dropLoot(w, e) {
   const n = e.T.boss ? 12 : 1 + (Math.random() < 0.4 ? 1 : 0);
   for (let i = 0; i < n; i++) w.pickups.push(new Pickup("shard", e.x, e.y));
   if (Math.random() < (e.T.boss ? 1 : 0.16)) w.pickups.push(new Pickup("heart", e.x, e.y));
+  // materials: now and then from any Hexborn, always from the Warden (and a better one)
+  if (Math.random() < (e.T.boss ? 1 : 0.07)) { const id = rollMaterial(w.game.save, e.T.boss ? 0.25 : 0); w.pickups.push(new MaterialPickup(id, MATERIALS[id].rarity, e.x + 6, e.y)); }
 }
 
 // =================================================================== DUNGEON (procedural floors)
@@ -346,7 +455,7 @@ export function buildDungeon(game, floor = 1) {
   start.state = "cleared";
   far.stairs = true;
   const lights = rooms.flatMap((r) => [
-    { x: r.cx * T + 8, y: r.cy * T + 8, r: 110, c: r === start ? R.aether[2] : R.hex[1], k: 0.36 },
+    { x: r.cx * T + 8, y: r.cy * T + 8, r: 120, c: r === start ? R.aether[3] : R.hex[2], k: 0.5 },
     { x: (r.x0 + 2) * T, y: (r.y0 + 2) * T, r: 50, c: R.aether[2], k: 0.25 }, { x: (r.x1 - 1) * T, y: (r.y0 + 2) * T, r: 50, c: R.aether[2], k: 0.25 },
   ]);
   const level = new Level({ w: W, h: H, theme: "dungeon", kinds: g.kinds, heights: g.heights, lights });
@@ -406,6 +515,9 @@ export function buildDungeon(game, floor = 1) {
       // weapons of the Well: sometimes in a cleared hall, always in the stairs hall of every second floor
       const pool = ["pugnali", "falce", "staffa", ...(floor >= 3 ? ["spadone"] : [])];
       if ((r.stairs && floor % 2 === 0) || Math.random() < 0.12) w.pickups.push(new WeaponPickup(weaponDrop(game, pool), r.cx * T + 8 + (r.stairs ? 28 : 0), r.cy * T + 8));
+      // scrolls: sometimes in a hall, always in the stairs hall of odd floors; the deep spells from floor 4
+      const spells = ["radici", "soffio", "gelo", "veleno", "ghiaccioli", ...(floor >= 4 ? ["tentacoli", "buco", "sole"] : [])];
+      if ((r.stairs && floor % 2 === 1) || Math.random() < 0.1) w.pickups.push(new ScrollPickup(scrollDrop(game, spells), r.cx * T + 8 - (r.stairs ? 28 : 0), r.cy * T + 20));
     },
     openStairs(w) {
       if (this.stairsOpen) return;

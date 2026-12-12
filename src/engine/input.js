@@ -5,8 +5,9 @@ export const ACTIONS = [
   ["attack", "Attacco"], ["dodge", "Schivata"], ["parry", "Parata"],
   ["skill", "Abilità: Lancia d'etere"], ["ult", "Suprema: Rintocco"],
   ["lock", "Aggancio bersaglio"], ["swap", "Cambia arma"], ["interact", "Interagisci"],
+  ["spell1", "Incantesimo 1"], ["spell2", "Incantesimo 2"], ["spell3", "Incantesimo 3"], ["spell4", "Incantesimo 4"],
   // shortcuts: menus and quality of life (keyboard only, they work in menus too)
-  ["map", "Mappa", "menu"], ["gear", "Equipaggiamento", "menu"], ["settings", "Comandi e impostazioni", "menu"], ["archive", "Archivio dei frammenti", "menu"],
+  ["map", "Mappa", "menu"], ["grimoire", "Grimorio", "menu"], ["gear", "Equipaggiamento", "menu"], ["settings", "Comandi e impostazioni", "menu"], ["archive", "Archivio dei frammenti", "menu"],
   ["pause", "Pausa", "menu"], ["hud", "Mostra o nascondi l'interfaccia", "menu"], ["fullscreen", "Schermo intero", "menu"],
   ["screenshot", "Foto della schermata", "menu"],
 ];
@@ -16,6 +17,7 @@ export const DEFAULT_BINDINGS = {
   up: ["KeyW", "ArrowUp"], down: ["KeyS", "ArrowDown"], left: ["KeyA", "ArrowLeft"], right: ["KeyD", "ArrowRight"],
   attack: ["Mouse0", null], dodge: ["Mouse2", "ShiftLeft"], parry: ["Space", null],
   skill: ["KeyE", null], ult: ["KeyQ", null], lock: ["Mouse1", null], swap: ["KeyR", null], interact: ["KeyF", null],
+  spell1: ["Digit1", null], spell2: ["Digit2", null], spell3: ["Digit3", null], spell4: ["Digit4", null], grimoire: ["KeyB", null],
   map: ["KeyM", null], gear: ["Tab", "KeyI"], settings: ["KeyO", null], archive: ["KeyJ", null], pause: ["KeyP", null],
   hud: ["KeyH", null], fullscreen: ["F2", null], screenshot: ["F9", null],
 };

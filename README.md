@@ -91,6 +91,11 @@ L'arma non fa parte della skin: le armi diventeranno oggetti con un moveset prop
   - *Abilità* (E): Lancia d'etere, Nova di gelo, Catena di fulmini, Passo runico, Pilastri del Lattice, Rombo.
   - *Suprema* (Q): Rintocco, Pioggia di meteore, Tempo fermo, Colonna d'alba.
   - Abilità e supreme nuove si forgiano solo a casa, spendendo frammenti; equipaggiarle si può ovunque.
+  - *Materiali*: 3 slot (4 dal livello 8). 18 materiali comuni, rari e unici che cadono dai nemici (sempre dal boss):
+    attacco, critico, danno critico, daze, vita, rigenerazione, stance, finestra perfetta, cura sulla perfetta,
+    danno a vita bassa, bruciatura, gelo, furto vita, un colpo in più sull'ultimo colpo di ogni mossa, raffiche più lunghe.
+- **Grimorio** (B): le pergamene trovate (casa, Pozzo, ondate dell'Arena) insegnano incantesimi, 12 in tutto.
+  Si memorizzano negli slot (2, poi fino a 4 col livello) e si lanciano con 1-4, consumando Etere.
 
 ## Struttura
 

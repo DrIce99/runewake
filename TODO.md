@@ -1,0 +1,33 @@
+# Runewake: cose da fare
+
+Le grandi tappe, in ordine sparso. DESIGN.md descrive com'è il gioco adesso; qui c'è quello che manca.
+
+## QoL update
+- [ ] La finestra del gioco si adatta allo schermo del giocatore (risoluzione interna variabile, non solo 480x270 a scala intera; HUD che segue).
+- [ ] Schermata del personaggio: statistiche di Wren (vita, rigenerazione, attacco, critico, danno critico, stordimento, stance...).
+- [ ] Schermata delle armi con le statistiche di ognuna e il danno base di ogni singolo colpo delle mosse.
+- [ ] Ogni livello dà un punto abilità da spendere in una statistica (vita, rigenerazione, attacco, critico, ...).
+
+## Dungeon update
+- [ ] Stanze diverse alla Soul Knight: negozio, forgia, teletrasporto, stanza del tesoro, santuario, sfida.
+- [ ] Più varietà nelle stanze con i nemici: forme, ostacoli, trappole, altezze, stanze con ondate, stanze con un'élite.
+
+## Online update
+- [ ] Gioco con gli amici condividendo un codice: chi invita ospita la lobby, fino a 4 giocatori.
+- [ ] Sopra la propria barra della vita, le statistiche essenziali degli altri giocatori.
+- [ ] Prima base già pronta: il gioco è un sito statico, si pubblica gratis (vedi DEPLOY.md). Per l'online serve in più un
+      canale tra i giocatori (WebRTC con un piccolo server di segnalazione, oppure un server WebSocket autoritativo).
+
+## 3D update (la più desiderata)
+- [ ] Tutto il mondo in 3D simulato: terreno e architettura con volumi veri, camera inclinata, profondità coerente per
+      personaggi, armi, effetti e luci. Il rig di pixelfx è già 3D (vedi la patch obliqua delle armi): il passo è
+      portare in 3D anche il livello (oggi a tile con altezze) e le ombre.
+
+## Open world update
+- [ ] Non più solo una città: un mondo intero con regioni, strade, villaggi, dungeon sparsi.
+- [ ] Missioni (principali e secondarie), personaggi con dialoghi e ricompense, un diario.
+
+## Piccole cose annotate strada facendo
+- [ ] Usare tutti gli effetti di pixelfx (vedi "Copertura di pixelfx" in DESIGN.md).
+- [ ] Le colonne di fuoco del Custode e la sfera del vuoto sono molto grandi: valutare se ridurle.
+- [ ] Corridoi del Pozzo: le barriere più lunghe arrivano a 23 tile.

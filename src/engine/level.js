@@ -5,6 +5,7 @@ import { hash } from "../../vendor/pixelfx/core/index.js";
 import { R, C } from "../palette.js";
 import { addLight, bayer } from "./renderer.js";
 
+import { LightMap } from "./lighting.js";
 export const T = 16;
 export const K = { VOID: 0, FLOOR: 1, WALL: 2, ALT: 3, BLOCK: 4, EDGE: 5, BARRIER: 6, STAIRS: 7 };
 /** One step of ground height, in pixels. A tile at elevation 2 stands 16 px above the street. */
@@ -134,7 +135,9 @@ export class Level {
       }
     if (th.decor) th.decor(this);
     if (this.decor) this.decor(this);
-    for (const l of this.lights ?? []) this.bakeLight(l);
+    // the lamps are real lights now: baked into a light map (with shadows) that multiplies the scene each frame
+    this.lightmap = new LightMap(this);
+    this.lightmap.bakeStatic();
     this.bakeTerrain(th);
     this.bakeStrips(th);
   }

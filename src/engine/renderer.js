@@ -1,6 +1,7 @@
 // The screen: one pixelfx frame (color + light) in world space, composited to a 480x270 canvas.
 import { createFrame, clearFrame, painterFor, composite } from "../../vendor/pixelfx/core/index.js";
 import { C } from "../palette.js";
+import { applyLight } from "./lighting.js";
 
 export const W = 480, H = 270;
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16);
@@ -146,6 +147,9 @@ export class Renderer {
 
   present(dt) {
     const f = this.frame, out = this.img.data;
+    // real lighting first (it multiplies the drawn colours), then the emissive light adds on top
+    if (this.lightGrid && this.lighting !== false) applyLight(f, this.lightGrid, W, H, bayer);
+    this.lightGrid = null;
     composite(f, out, C.notte, 1);
     if (this.impact) this.postImpact(out, dt);
     if (this.aberr > 0.05) this.postAberr(out);

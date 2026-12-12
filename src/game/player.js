@@ -1,5 +1,6 @@
 // Wren: the player. Every state blends into the next over a few held drawings, so a combo reads as one
 // continuous movement: wind-up, snap, follow-through, and a recovery you can always cancel with a dash.
+import { T } from "../engine/level.js";
 import { poseAt, lerpPose, skeleton, registerBody } from "../../vendor/pixelfx/core/index.js";
 import * as parryFx from "../../vendor/pixelfx/fx/impacts/parry.js";
 import * as hitSpark from "../../vendor/pixelfx/fx/impacts/hit-spark.js";
@@ -16,6 +17,8 @@ import * as smallExplosion from "../../vendor/pixelfx/fx/explosions/small-explos
 import { createFx } from "../../vendor/pixelfx/core/index.js";
 import { SKILLS, CHARGE_LEVELS, POSTURES } from "./moves.js";
 import { WEAPONS, equipped } from "./weapons.js";
+import { castSpell, readySpell } from "./spells.js";
+import { withExtraHits } from "./materials.js";
 import { sweepMove, wallSpark } from "./enemies.js";
 import { castSkill, castUlt } from "./abilities.js";
 import { loadSkin, outfitFromSkin, chainColors } from "./skin.js";
@@ -112,6 +115,10 @@ export class Player {
     // how long the attack button has been held: past HOLD it becomes a charged attack
     this.holdT = inp.act("attack") && !w.game.locked ? (this.holdT ?? 0) + rdt : 0;
     this.postureCd = Math.max(0, (this.postureCd ?? 0) - rdt);
+    if (this.spellCd) for (const k in this.spellCd) this.spellCd[k] = Math.max(0, this.spellCd[k] - rdt);
+    const st = w.game.stats;
+    this.poiseBonus = st.poise; this.perfectBonus = st.perfect; this.sprintBonus = st.sprint;
+    if (st.regen && this.alive && this.hp < this.maxHp) { this.regenAcc = (this.regenAcc ?? 0) + st.regen * rdt; if (this.regenAcc >= 1) { const n = Math.floor(this.regenAcc); this.regenAcc -= n; this.hp = Math.min(this.maxHp, this.hp + n); } }
     this.poiseT = (this.poiseT ?? 0) + rdt;
     if (this.poiseT > 2) this.poise = this.poiseMax();
     if (this.mantle) {
@@ -154,12 +161,21 @@ export class Player {
     }
 
     if (canAct && inp.tap("swap") && (this.state === "move" || this.state === "attack")) this.swapWeapon(w, aim);
+    // spells from the grimoire (1-4): like an ability, they cut a plain swing short
+    if (canAct && (this.state === "move" || (this.state === "attack" && !this.atk?.spec.skill)))
+      for (let i = 0; i < 4; i++) if (inp.tap("spell" + (i + 1))) {
+        if (readySpell(this, w, i)) {
+          if (this.state === "attack") { this.state = "move"; this.atk = null; this.comboGap = 0; }
+          castSpell(this, w, i, aim);
+        }
+        break;
+      }
 
     switch (this.state) {
       case "move": {
         // the sprint ends when she stops moving (or with the next dodge, in startDash)
         if (this.sprinting && !(ax || ay)) this.sprinting = false;
-        const sp = this.sprinting ? SPRINT_SPEED : 96;
+        const sp = this.sprinting ? SPRINT_SPEED * (1 + (this.sprintBonus ?? 0)) : 96;
         const tvx = ax * sp, tvy = ay * sp, k = 1 - Math.pow(0.0001, dt);
         this.vx += (tvx - this.vx) * k;
         this.vy += (tvy - this.vy) * k;
@@ -319,13 +335,24 @@ export class Player {
         this.comboGap = 0;
       }
     }
+    spec = withExtraHits(spec, w.game.stats); // materials can add blows to a move
     if (spec.counter) this.counterT = 0;
     // aim assist: snap toward the nearest foe in a generous cone
     let face = aim;
     const semi = w.game.settings.aim === "move";
     const coneOK = (e, cone) => Math.abs(angDiff(Math.atan2(e.y - this.y, e.x - this.x), aim)) < cone;
-    let e = this.lock?.alive ? this.lock : w.nearestEnemy(this.x, this.y, semi ? 110 : 90, (e) => !e.spawning && coneOK(e, semi ? 1.6 : 1.2));
+    const ranged = !!(this.wpn?.def ?? WEAPONS.spada).ranged;
+    let e = this.lock?.alive ? this.lock : null;
+    if (!e && ranged) {
+      // bow and staff: the aim snaps to a foe at any distance, preferring one in sight and in front of the aim
+      const seen = (f) => !f.spawning && this.inSight(w, f);
+      e = w.nearestEnemy(this.x, this.y, 1e9, (f) => seen(f) && coneOK(f, 0.9))
+        ?? w.nearestEnemy(this.x, this.y, 1e9, seen)
+        ?? w.nearestEnemy(this.x, this.y, 1e9, (f) => !f.spawning);
+    }
+    if (!e) e = w.nearestEnemy(this.x, this.y, semi ? 110 : 90, (e) => !e.spawning && coneOK(e, semi ? 1.6 : 1.2));
     if (!e && semi) e = w.nearestEnemy(this.x, this.y, 60, (e) => !e.spawning);
+    this.aimTarget = ranged ? e : null;
     if (e) face = Math.atan2(e.y - this.y, e.x - this.x);
     this.face = face;
     this.state = "attack";
@@ -407,10 +434,9 @@ export class Player {
       const dx = e.x - cx, dy = e.y - cy, d = Math.hypot(dx, dy);
       if (d > h.range + e.r) continue;
       if (h.arc < 6.2 && Math.abs(angDiff(Math.atan2(dy, dx), this.face)) > h.arc / 2 + 0.25 && d > 14) continue;
-      let dmg = h.dmg * w.game.stats.dmg * mods.dmg * (0.9 + Math.random() * 0.2);
-      const crit = h.crit || Math.random() < 0.12 + (wd.crit ?? 0);
-      if (crit) dmg *= 1.5;
-      e.takeHit(w, { dmg: Math.round(dmg), daze: h.daze * mods.daze, knock: h.knock, dir: Math.atan2(e.y - this.y, e.x - this.x), heavy: spec.heavy || h.impact, crit, from: this });
+      const { dmg, crit, daze } = this.blow(w, h.dmg, h.daze, h.crit, spec, mods, wd);
+      e.takeHit(w, { dmg, daze, knock: h.knock, dir: Math.atan2(e.y - this.y, e.x - this.x), heavy: spec.heavy || h.impact, crit, from: this });
+      this.afterBlow(w, e, dmg);
       landed++;
       const sx = e.x, sy = e.y;
       w.spawnFx(crit ? critHit : hitSpark, { x: sx, y: sy, flip: Math.cos(this.face) < 0, palette: crit ? FXPAL.seal : FXPAL.aether, height: 20 }, sy + 2);
@@ -431,33 +457,66 @@ export class Player {
     }
   }
 
+  /**
+   * The numbers of one blow: base damage and daze, scaled by level, posture, weapon, and the equipped materials
+   * (attack, critical rate and damage, daze, charged and low-life bonuses).
+   */
+  blow(w, base, daze, forceCrit, spec, mods = this.postureMods(w), wd = this.wpn?.def ?? WEAPONS.spada) {
+    const st = w.game.stats;
+    let dmg = base * st.dmg * mods.dmg * (0.9 + Math.random() * 0.2);
+    if (spec?.charged) dmg *= 1 + st.charged;
+    if (this.hp < this.maxHp * 0.3) dmg *= 1 + st.lowHp;
+    const crit = forceCrit || Math.random() < 0.12 + (wd.crit ?? 0) + st.critRate;
+    if (crit) dmg *= 1.5 + st.critDmg;
+    return { dmg: Math.round(dmg), crit, daze: daze * mods.daze * (1 + st.daze) };
+  }
+  /** What a material does after a blow lands: life leech, burning, frost. */
+  afterBlow(w, e, dmg) {
+    const st = w.game.stats;
+    if (st.leech && dmg > 0) { const heal = dmg * st.leech; this.leechAcc = (this.leechAcc ?? 0) + heal; if (this.leechAcc >= 1) { const n = Math.floor(this.leechAcc); this.leechAcc -= n; this.hp = Math.min(this.maxHp, this.hp + n); } }
+    if (st.burn) e.ignite?.(w, st.burn, 2);
+    if (st.frost && Math.random() < st.frost) e.chill?.(w, 1.5);
+  }
   /** What every blow that lands gives back: Etere, Flusso, and experience for the weapon in hand. */
   landed(w, n, h, mods = this.postureMods(w), wd = this.wpn?.def ?? WEAPONS.spada) {
-    this.aether = Math.min(100, this.aether + 3 * n * mods.res * (wd.aether ?? 1));
-    this.flux = Math.min(100, this.flux + (2.2 + (h.flux ?? 0)) * n * mods.res);
+    const st = w.game.stats;
+    this.aether = Math.min(100, this.aether + 3 * n * mods.res * (wd.aether ?? 1) * (1 + st.aether));
+    this.flux = Math.min(100, this.flux + (2.2 + (h.flux ?? 0)) * n * mods.res * (1 + st.flux));
     w.game.gainWeaponXP?.(n);
   }
   /** A ranged blow: n shots fanned around the aim, from the weapon's tip. */
   fireShots(w, spec, h) {
-    const s = h.shot, n = s.n ?? 1, wd = this.wpn?.def ?? WEAPONS.spada;
+    const s0 = h.shot, n = s0.n ?? 1, wd = this.wpn?.def ?? WEAPONS.spada;
+    // a shot always reaches the foe it was aimed at, however far
+    const tgt = this.aimTarget?.alive ? this.aimTarget : null;
+    const s = tgt ? { ...s0, range: Math.max(s0.range ?? 230, Math.hypot(tgt.x - this.x, tgt.y - this.y) + 40) } : s0;
+    if (tgt) this.face = Math.atan2(tgt.y - this.y, tgt.x - this.x); // keep tracking it through the move
     for (let i = 0; i < n; i++) {
       const off = n > 1 ? (i - (n - 1) / 2) * s.spread : (Math.random() - 0.5) * (s.spread * 0.3);
       const a = this.face + off;
       w.projectiles.push(new Shot(this.x + Math.cos(a) * 12, this.y + Math.sin(a) * 6, a, this.h, {
         ...s, dmg: h.dmg * w.game.stats.dmg, daze: h.daze, knock: h.knock, crit: h.crit, critChance: 0.12 + (wd.crit ?? 0),
-        heavy: spec.heavy || h.impact, stop: h.stop, shake: h.shake, impact: h.impact, owner: this, mods: this.postureMods(w), hit: h,
+        heavy: spec.heavy || h.impact, stop: h.stop, shake: h.shake, impact: h.impact, owner: this, mods: this.postureMods(w), hit: h, spec,
       }));
     }
     sfx(s.kind === "arrow" ? "shot" : "skill");
     w.kick(-Math.cos(this.face) * 2, -Math.sin(this.face) * 2);
   }
 
+  /** Straight line from Wren to a foe free of walls, blocks and ground two steps higher? */
+  inSight(w, e) {
+    const lm = w.level.lightmap;
+    if (!lm) return true;
+    return lm.visible(this.x, this.y - 2, e.x, e.y - 2, w.level.lvl(Math.floor(this.x / T), Math.floor(this.y / T)));
+  }
+
   // ------------------------------------------------------------ lock-on (semi-automatic aim)
   updateLock(w, inp, mode) {
     const wheel = inp.takeWheel();
     if (mode !== "move") { this.lock = null; return; }
-    const pick = (exclude) => w.nearestEnemy(this.x, this.y, 240, (e) => !e.spawning && e !== exclude);
-    if (this.lock && (!this.lock.alive || Math.hypot(this.lock.x - this.x, this.lock.y - this.y) > 320)) {
+    const ranged = !!(this.wpn?.def ?? WEAPONS.spada).ranged, far = ranged ? 1e9 : 240;
+    const pick = (exclude) => w.nearestEnemy(this.x, this.y, far, (e) => !e.spawning && e !== exclude);
+    if (this.lock && (!this.lock.alive || (!ranged && Math.hypot(this.lock.x - this.x, this.lock.y - this.y) > 320))) {
       // the target fell: hand the lock to the next one in reach
       this.lock = pick(this.lock);
     }
@@ -466,7 +525,7 @@ export class Player {
       sfx("ui");
     }
     if (wheel && this.lock) {
-      const near = w.enemies.filter((e) => e.alive && !e.spawning && Math.hypot(e.x - this.x, e.y - this.y) < 260)
+      const near = w.enemies.filter((e) => e.alive && !e.spawning && (ranged || Math.hypot(e.x - this.x, e.y - this.y) < 260))
         .sort((a, b) => Math.atan2(a.y - this.y, a.x - this.x) - Math.atan2(b.y - this.y, b.x - this.x));
       const i = near.indexOf(this.lock);
       if (near.length > 1) { this.lock = near[(i + (wheel > 0 ? 1 : -1) + near.length) % near.length]; sfx("ui"); }
@@ -513,7 +572,7 @@ export class Player {
   receive(w, att, src) {
     if (this.state === "dead") return "none";
     if (this.iframes > 0) {
-      if (this.state === "dash" && this.dashAge <= PERFECT_DODGE && !att.dodged) { att.dodged = true; this.perfectDodge(w, src); return "dodge"; }
+      if (this.state === "dash" && this.dashAge <= PERFECT_DODGE * (1 + (this.perfectBonus ?? 0)) && !att.dodged) { att.dodged = true; this.perfectDodge(w, src); return "dodge"; }
       return "miss";
     }
     if (this.state === "guard" && this.guardT <= PARRY_WINDOW) {
@@ -527,7 +586,10 @@ export class Player {
     this.hurt(w, att.dmg, src);
     return "hit";
   }
+  /** The Bell of the Toll: a perfect dodge or parry heals. */
+  perfectHeal(w) { const n = w.game.stats.perfectHeal; if (n) { this.hp = Math.min(this.maxHp, this.hp + n); w.number(this.x, this.y - 42, n, "heal", this.h); } }
   perfectDodge(w, src) {
+    this.perfectHeal(w);
     sfx("perfect");
     w.slowmo(0.22, 0.55);
     this.iframes = Math.max(this.iframes, 0.45);
@@ -540,6 +602,7 @@ export class Player {
     for (let i = 0; i < 4; i++) this.ghosts.push({ q: this.finalPose(), x: this.x + (Math.random() - 0.5) * 10, y: this.y, age: -i * 0.05, c: R.aether[6] });
   }
   perfectParry(w, att, src) {
+    this.perfectHeal(w);
     sfx("parry");
     w.hitstop(0.16);
     w.impact(src.x, src.y - 20, 0.13, C.sigillo);
@@ -558,8 +621,16 @@ export class Player {
     w.addCombo();
   }
   /** Wren's stance (hidden): it depends on the weapon in hand, and grows while she charges a blow. */
-  poiseMax() { return (this.wpn?.def.poise ?? 18) * (this.state === "charge" ? 1.5 : 1); }
+  poiseMax() { return (this.wpn?.def.poise ?? 18) * (this.state === "charge" ? 1.5 : 1) * (1 + (this.poiseBonus ?? 0)); }
   hurt(w, dmg, src) {
+    if (this.shieldHits > 0) {
+      // the Divine Shield takes the blow whole
+      this.shieldHits--;
+      sfx("parry"); w.shake(2); this.hurtIframes = 0.3;
+      w.spawnFx(hitSpark, { x: this.x, y: this.y, palette: FXPAL.seal, height: 24 }, this.y + 2);
+      if (!this.shieldHits) this.shieldFx?.fx.stop?.();
+      return;
+    }
     if (this.mantle) dmg = Math.max(1, Math.round(dmg * 0.6)); // the Aether Mantle takes the edge off
     // stance: in the middle of a blow (or a cast, or a charge) she takes the hit and carries on, while it holds
     const busy = this.state === "attack" || this.state === "charge";
@@ -729,9 +800,12 @@ class Shot {
     }
   }
   strike(w, e, k) {
-    const o = this.o, m = o.mods ?? { dmg: 1, daze: 1, res: 1 }, crit = o.crit || Math.random() < o.critChance;
-    const dmg = o.dmg * k * m.dmg * (crit ? 1.5 : 1) * (0.9 + Math.random() * 0.2);
-    e.takeHit(w, { dmg: Math.round(dmg), daze: o.daze * k * m.daze, knock: o.knock ?? 70, dir: this.a, heavy: !!o.heavy, crit, from: o.owner });
+    const o = this.o, m = o.mods ?? { dmg: 1, daze: 1, res: 1 };
+    // the shot's damage was taken with the level already in; blow() adds posture, weapon and materials
+    const b = o.owner ? o.owner.blow(w, o.dmg * k / w.game.stats.dmg, o.daze * k, o.crit, o.spec, m) : { dmg: Math.round(o.dmg * k), crit: !!o.crit, daze: o.daze * k };
+    const { dmg, crit } = b;
+    e.takeHit(w, { dmg, daze: b.daze, knock: o.knock ?? 70, dir: this.a, heavy: !!o.heavy, crit, from: o.owner });
+    o.owner?.afterBlow(w, e, dmg);
     w.spawnFx(crit ? critHit : hitSpark, { x: e.x, y: e.y, flip: Math.cos(this.a) < 0, palette: o.kind === "arrow" ? FXPAL.seal : FXPAL.aether, height: 20 }, e.y + 2);
     o.owner?.landed(w, 1, o.hit ?? {}, m);
     w.addCombo();

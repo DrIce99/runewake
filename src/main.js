@@ -12,13 +12,15 @@ import * as levelUpFx from "../vendor/pixelfx/fx/ui/level-up.js";
 import { RAMPS } from "./palette.js";
 import { SKIN_KEY, loadSkin, saveSkin, normalizeSkin, DEFAULT_SKIN } from "./game/skin.js";
 import { UI } from "./ui.js";
+import { SPELLS, learn, book } from "./game/spells.js";
+import { MATERIALS, MATERIAL_SLOTS, RARITY, bag, materialMods } from "./game/materials.js";
 import { WEAPONS, WEAPON_MAX, wxpFor, equipped, migrateWeapons, newWeapon } from "./game/weapons.js";
 
 const SAVE_KEY = "runewake-save-v1";
 const SETTINGS_KEY = "runewake-settings-v1";
 const fresh = () => ({ fragments: [], shards: 0, bestWave: 0, deepest: 0, started: false, runSeed: (Math.random() * 1e6) | 0,
   level: 1, xp: 0, loadout: structuredClone(DEFAULT_LOADOUT), owned: ["lancia", "rintocco"],
-  weapons: { spada: newWeapon("spada") }, equip: { main: "spada", alt: null }, found: {} });
+  weapons: { spada: newWeapon("spada") }, equip: { main: "spada", alt: null }, found: {}, spells: { known: [], slots: [null, null, null, null] }, materials: { owned: [], equip: [null, null, null, null] } });
 
 class Game {
   constructor() {
@@ -66,7 +68,33 @@ class Game {
     saveSkin(skin);
     this.world?.player?.applySkin(skin);
   }
-  get stats() { return statsFor(this.save.level); }
+  /** Level, plus whatever the equipped materials add (cached until either changes). */
+  get stats() {
+    const key = this.save.level + "|" + (this.save.materials?.equip ?? []).join(",");
+    if (this._statsKey !== key) {
+      this._statsKey = key;
+      const m = materialMods(this.save), base = statsFor(this.save.level);
+      this._stats = { ...m, maxHp: base.maxHp + m.hp, dmg: base.dmg * (1 + m.dmg) };
+    }
+    return this._stats;
+  }
+  /** After equipping materials: max life may have changed. */
+  refreshStats() {
+    this._statsKey = null;
+    const p = this.world?.player;
+    if (p) { const mx = this.stats.maxHp; p.hp = Math.min(mx, p.hp + Math.max(0, mx - p.maxHp)); p.maxHp = mx; }
+  }
+  /** A material picked up. */
+  giveMaterial(id) {
+    const b = bag(this.save), m = MATERIALS[id];
+    if (!m) return;
+    b.owned.push(id);
+    const free = b.equip.slice(0, MATERIAL_SLOTS(this.save.level)).indexOf(null);
+    if (free !== -1) { b.equip[free] = id; this.refreshStats(); }
+    this.ui.banner(`${m.name} (${RARITY[m.rarity]})`, free !== -1 ? `Equipaggiato: ${m.desc}` : `${m.desc} Equipaggialo dall'equipaggiamento.`);
+    sfx("wave");
+    this.persist();
+  }
   /** Experience from a kill; levels up as many times as it covers. */
   gainXP(n, from) {
     const s = this.save;
@@ -96,6 +124,20 @@ class Game {
       this.ui.banner(`${d.name}: livello ${st.level}`, news.length ? `Nuova mossa: ${news.join(", ")}` : "L'arma ti obbedisce meglio");
     }
     if (up) this.persist();
+  }
+  /** A scroll read: the spell is learned (and memorized, if a slot is free). One already known gives Etere back. */
+  learnSpell(id) {
+    const s = SPELLS[id];
+    if (!s) return;
+    if (learn(this.save, id)) {
+      const b = book(this.save), slot = b.slots.indexOf(id);
+      this.ui.banner(`Hai imparato: ${s.name}`, slot !== -1 ? `Memorizzato: tasto ${this.ui.key("spell" + (slot + 1))}` : `Memorizzalo dal grimorio (${this.ui.key("grimoire")})`);
+    } else {
+      if (this.world?.player) this.world.player.aether = 100;
+      this.ui.banner(s.name, "Lo conosci già: l'Etere torna pieno");
+    }
+    sfx("wave");
+    this.persist();
   }
   /** A weapon picked up. A new one goes in the second slot if it's free; one you already have becomes experience. */
   giveWeapon(id) {

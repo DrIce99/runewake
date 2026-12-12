@@ -190,8 +190,11 @@ kbd { font-family: "Handjet"; font-weight: 700; display: inline-grid; place-item
 #menu .act:disabled { color: #635e83; cursor: default; border-color: transparent; }
 #menu .act.buy { border-color: var(--sigillo); color: var(--sigillo); }
 #menu .act.equip:hover, #menu .act.buy:hover { background: rgba(63, 240, 216, .08); }
-#menu.menu-forge, #menu.menu-settings, #menu.menu-pause, #menu.menu-archive, #menu.menu-results { background: rgba(20, 15, 34, .94); }
-#ui:has(#menu.on:not(.menu-title)) :is(#banner, #place, #callout, #combo, #prompt, #status, #bossbar) { visibility: hidden; }
+#menu.menu-forge, #menu.menu-settings, #menu.menu-pause, #menu.menu-archive, #menu.menu-results, #menu.menu-grimoire, #menu.menu-map { background: rgba(20, 15, 34, .94); }
+#menu.menu-grimoire { padding: calc(var(--u) * 12) calc(var(--u) * 26); overflow-y: auto; }
+#menu.menu-grimoire .entry p { font-size: calc(var(--u) * 6); }
+#menu.menu-grimoire nav.row { position: absolute; top: calc(var(--u) * 12); right: calc(var(--u) * 26); margin: 0; }
+#ui:has(#menu.on:not(.menu-title)) :is(#banner, #place, #callout, #combo, #prompt, #status, #bossbar, #minimap, .hud) { visibility: hidden; }
 #menu .entry h5 .meta { font-family: "Handjet"; font-weight: 600; font-size: calc(var(--u) * 6.5); margin-left: calc(var(--u) * 2); }
 #menu.menu-forge nav.row { position: absolute; top: calc(var(--u) * 12); right: calc(var(--u) * 26); margin: 0; }
 #menu.menu-forge .entry p { font-size: calc(var(--u) * 6); }
@@ -232,3 +235,16 @@ kbd { font-family: "Handjet"; font-weight: 700; display: inline-grid; place-item
 #weapon kbd { opacity: .35; }
 #weapon.ready kbd { opacity: 1; border-color: var(--sigillo); color: var(--sigillo); }
 #menu .entry .acts { display: flex; gap: calc(var(--u) * 3); }
+
+/* ---------------- spells */
+#spells { display: flex; gap: calc(var(--u) * 3); }
+#spells .sp { position: relative; display: flex; flex-direction: column; align-items: center; gap: calc(var(--u) * 1); font-size: calc(var(--u) * 5.5); color: var(--cenere); min-width: calc(var(--u) * 22); }
+#spells .sp i { position: absolute; left: 0; right: 0; bottom: calc(var(--u) * 7); top: auto; background: rgba(20, 15, 34, .7); pointer-events: none; }
+#spells .sp kbd { opacity: .55; }
+#spells .sp.ready { color: var(--etere); }
+#spells .sp.ready kbd { opacity: 1; border-color: var(--etere); color: var(--etere); }
+#menu .slots { display: flex; gap: calc(var(--u) * 4); flex-wrap: wrap; margin: calc(var(--u) * 4) 0; }
+#menu .slots .slot.sel { border-color: var(--etere); color: var(--etere); }
+#menu .slots .slot.locked { opacity: .45; }
+#menu .entry.rar2 h5 { color: var(--etere); }
+#menu .entry.rar3 h5 { color: var(--sigillo); }
