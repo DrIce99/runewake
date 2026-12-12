@@ -118,6 +118,16 @@ export function buildCity(game, from) {
   level(48, 13, 21, 9, 3, 0.9); level(36, 9, 10, 6, 3, 2.6);                                    // Alto Rintocco
   level(66, 8, 6, 5, 4, 1.7);                                                                    // Belvedere
   for (let x = 0; x < W; x++) { E[x] = Math.max(E[x], 3); E[W + x] = Math.max(E[W + x], 3); }
+  // smooth the edges: no one-tile notches or spurs (they read as invisible walls)
+  for (let pass = 0; pass < 3; pass++) {
+    const src = E.slice();
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+      const n = [src[y * W + x - 1], src[y * W + x + 1], src[(y - 1) * W + x], src[(y + 1) * W + x]], v = src[y * W + x];
+      const hi = n.filter((q) => q > v).length, lo = n.filter((q) => q < v).length;
+      if (hi >= 3) E[y * W + x] = Math.min(...n.filter((q) => q > v));
+      else if (lo >= 3) E[y * W + x] = Math.max(...n.filter((q) => q < v));
+    }
+  }
 
   // keep-clear: streets, squares, the ground around stairs; nothing gets built there
   const clear = new Uint8Array(W * H);
@@ -217,7 +227,7 @@ export function buildCity(game, from) {
   const lampAt = (x, y, c = R.aether[4]) => { props.push(lamp(x, y)); lights.push({ x: x + 0.5, y: y - 4, r: 44, c, k: 0.55 }); };
   // lamps along the streets, every few tiles, on free ground
   const lampSpots = [[44, 56], [52, 56], [62, 60], [36, 58], [30, 60], [40, 38], [56, 38], [30, 34], [66, 35], [45, 24], [51, 24], [26, 18], [72, 17],
-    [42, 14], [55, 14], [20, 26], [77, 26], [14, 60], [80, 62], [70, 66], [60, 44], [36, 44], [64, 10], [84, 44], [12, 42]];
+    [42, 14], [55, 14], [20, 26], [77, 26], [14, 60], [80, 62], [63, 66], [60, 44], [36, 44], [64, 10], [84, 44], [12, 42]];
   for (const [x, y] of lampSpots) if (!g.get(x, y) || g.get(x, y) === K.FLOOR || g.get(x, y) === K.ALT) lampAt(x * T + 8, y * T + 8);
   lights.push({ x: 48 * T + 8, y: 41 * T, r: 80, c: R.hex[2], k: 0.5 });    // the Well's glow
   lights.push({ x: 48 * T + 8, y: 9 * T, r: 70, c: R.seal[3], k: 0.45 });   // the Arena gate

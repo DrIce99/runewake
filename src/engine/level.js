@@ -133,6 +133,22 @@ export class Level {
             if (0.8 - j * 0.12 > bayer(x, y)) floor[y * pw + x] = shadeC(floor[y * pw + x], 0.6);
           }
       }
+    // and the sides: higher ground to the east or west casts a short dithered shadow onto the lower tile
+    for (let ty = 0; ty < this.h; ty++)
+      for (let tx = 0; tx < this.w; tx++) {
+        if (this.solid(tx, ty) || this.stairs(tx, ty)) continue;
+        const e = this.lvl(tx, ty);
+        for (const side of [-1, 1]) {
+          const n = this.lvl(tx + side, ty) - e;
+          if (n <= 0 || this.stairs(tx + side, ty) || this.solid(tx + side, ty)) continue;
+          const w = 5 + n * 3;
+          for (let j = 0; j < T; j++)
+            for (let k = 0; k < w; k++) {
+              const x = tx * T + (side < 0 ? k : T - 1 - k), y = ty * T + j;
+              if (0.8 - k * 0.14 > bayer(x, y)) floor[y * pw + x] = shadeC(floor[y * pw + x], 0.58);
+            }
+        }
+      }
     if (th.decor) th.decor(this);
     if (this.decor) this.decor(this);
     // the lamps are real lights now: baked into a light map (with shadows) that multiplies the scene each frame
@@ -232,12 +248,22 @@ export class Level {
                 if (sideL || sideR) c = S[1];
                 set(wx, ty * T - e - E + s, c, lightBuf[src], ty * T + j + (e + E - (j * E) / T));
               }
-          } else
+          } else {
+            // raised ground reads as raised: a touch lighter per step, with a bright lip and a dark seam on
+            // every edge where the ground beside it is lower (stairs and walls excepted)
+            const steps = this.lvl(cx, ty), lift = 1 + 0.08 * steps;
+            const lower = (x, y) => !this.stairs(x, y) && !this.solid(x, y) && this.kind(x, y) !== K.VOID && this.lvl(x, y) < steps;
+            const L = lower(cx - 1, ty), Rr = lower(cx + 1, ty), U = lower(cx, ty - 1), D = lower(cx, ty + 1);
             for (let j = 0; j < T; j++)
               for (let i = 0; i < T; i++) {
                 const wx = cx * T + i, src = (ty * T + j) * pw + wx;
-                set(wx, ty * T + j - e, floor[src], lightBuf[src], ty * T + j + e);
+                let c = shadeC(floor[src], lift), l = lightBuf[src];
+                if ((L && i === 0) || (Rr && i === T - 1)) c = S[0];
+                else if ((L && i <= 2) || (Rr && i >= T - 3) || (U && j <= 1) || (D && j >= T - 2)) { c = S[9]; l = addLight(l || 0, S[4], 0.6); } // a faint glow so the lip reads in the dark too
+                else if ((L && i === 3) || (Rr && i === T - 4) || (U && j === 2)) c = shadeC(c, 1.25);
+                set(wx, ty * T + j - e, c, l, ty * T + j + e);
               }
+          }
           // the cliff where the ground drops away to the south
           const [southTop] = this.edgeHeight(cx, ty + 1, "n");
           const fh = e - (this.kind(cx, ty + 1) === K.VOID ? 0 : southTop);
