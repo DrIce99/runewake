@@ -94,6 +94,11 @@ L'arma non fa parte della skin: le armi diventeranno oggetti con un moveset prop
   - *Materiali*: 3 slot (4 dal livello 8). 18 materiali comuni, rari e unici che cadono dai nemici (sempre dal boss):
     attacco, critico, danno critico, daze, vita, rigenerazione, stance, finestra perfetta, cura sulla perfetta,
     danno a vita bassa, bruciatura, gelo, furto vita, un colpo in più sull'ultimo colpo di ogni mossa, raffiche più lunghe.
+- **Statistiche** (C): i numeri di Wren e, per ogni arma, il danno base di ogni colpo di ogni mossa (e quanto fa adesso).
+  Ogni livello dà un **punto abilità** da spendere su vita, rigenerazione, attacco, critico, danno critico, stordimento,
+  etere o stance; a casa si possono ridistribuire gratis.
+- **Vista**: la finestra si adatta allo schermo (scala intera dei pixel, la vista si allarga o si stringe attorno a 480x270).
+  In Impostazioni si può tornare alla vista fissa 16:9 e spegnere le luci realistiche.
 - **Grimorio** (B): le pergamene trovate (casa, Pozzo, ondate dell'Arena) insegnano incantesimi, 12 in tutto.
   Si memorizzano negli slot (2, poi fino a 4 col livello) e si lanciano con 1-4, consumando Etere.
 

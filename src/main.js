@@ -1,5 +1,5 @@
 // Runewake: boot, the loop, scene changes and the save.
-import { Renderer, W, H } from "./engine/renderer.js";
+import { Renderer, W, H, setView } from "./engine/renderer.js";
 import { Input, DEFAULT_BINDINGS } from "./engine/input.js";
 import { unlockAudio, sfx, setVolume } from "./engine/audio.js";
 import { World } from "./game/world.js";
@@ -14,6 +14,7 @@ import { SKIN_KEY, loadSkin, saveSkin, normalizeSkin, DEFAULT_SKIN } from "./gam
 import { UI } from "./ui.js";
 import { SPELLS, learn, book } from "./game/spells.js";
 import { MATERIALS, MATERIAL_SLOTS, RARITY, bag, materialMods } from "./game/materials.js";
+import { addPoints, spent, free } from "./game/points.js";
 import { WEAPONS, WEAPON_MAX, wxpFor, equipped, migrateWeapons, newWeapon } from "./game/weapons.js";
 
 const SAVE_KEY = "runewake-save-v1";
@@ -35,6 +36,7 @@ class Game {
     this.locked = false;
     this.world = null;
     this.trans = null;
+    this.rd.lighting = this.settings.lighting;
     this.fit();
     addEventListener("resize", () => this.fit());
     // the skin editor, open in another tab, saved a new look: wear it now
@@ -70,10 +72,10 @@ class Game {
   }
   /** Level, plus whatever the equipped materials add (cached until either changes). */
   get stats() {
-    const key = this.save.level + "|" + (this.save.materials?.equip ?? []).join(",");
+    const key = this.save.level + "|" + (this.save.materials?.equip ?? []).join(",") + "|" + JSON.stringify(spent(this.save));
     if (this._statsKey !== key) {
       this._statsKey = key;
-      const m = materialMods(this.save), base = statsFor(this.save.level);
+      const m = addPoints(this.save, materialMods(this.save)), base = statsFor(this.save.level);
       this._stats = { ...m, maxHp: base.maxHp + m.hp, dmg: base.dmg * (1 + m.dmg) };
     }
     return this._stats;
@@ -158,10 +160,11 @@ class Game {
     this.persist();
   }
   levelUp() {
-    const w = this.world, p = w?.player, L = this.save.level, st = statsFor(L);
+    const w = this.world, p = w?.player, L = this.save.level, st = this.stats;
     const news = [...Object.entries(MOVES), ...Object.entries(SKILLS), ...Object.entries(ULTS)].filter(([, m]) => m.unlock === L).map(([, m]) => m.name);
     sfx("wave");
-    this.ui.banner(`Livello ${L}`, news.length ? `Nuovo alla Forgia: ${news.join(", ")}` : `Vita ${st.maxHp}, danno +${Math.round((st.dmg - 1) * 100)}%`);
+    const pts = `${free(this.save)} punti abilità da spendere (${this.ui.key("stats")})`;
+    this.ui.banner(`Livello ${L}`, news.length ? `Nuovo alla Forgia: ${news.join(", ")}. ${pts}` : `+1 punto abilità: ${pts}`);
     if (!p) return;
     const gain = st.maxHp - p.maxHp;
     p.maxHp = st.maxHp;
@@ -169,7 +172,7 @@ class Game {
     w.spawnFx(levelUpFx, { x: p.x, y: p.y, palette: RAMPS.aether, actor: actorFromPose(p.finalPose(), p.skin), seed: L }, p.y + 2, { follow: () => [p.x, p.y], dy: 2, real: true });
   }
   loadSettings() {
-    const def = { aim: "mouse", bindings: structuredClone(DEFAULT_BINDINGS), volume: 0.8, shake: 1, numbers: true, autoPause: true, shadows: true };
+    const def = { aim: "mouse", bindings: structuredClone(DEFAULT_BINDINGS), volume: 0.8, shake: 1, numbers: true, autoPause: true, shadows: true, lighting: true, fitView: true };
     const num = (v, d, lo, hi) => (Number.isFinite(Number(v)) && v !== null && v !== "" ? Math.max(lo, Math.min(hi, Number(v))) : d);
     let st = def;
     try {
@@ -181,7 +184,7 @@ class Game {
       st = {
         aim: s.aim === "move" ? "move" : "mouse", bindings,
         volume: num(s.volume, def.volume, 0, 1), shake: num(s.shake, def.shake, 0, 1.5),
-        numbers: s.numbers !== false, autoPause: s.autoPause !== false, shadows: s.shadows !== false,
+        numbers: s.numbers !== false, autoPause: s.autoPause !== false, shadows: s.shadows !== false, lighting: s.lighting !== false, fitView: s.fitView !== false,
       };
     } catch {}
     setVolume(st.volume);
@@ -189,6 +192,8 @@ class Game {
   }
   saveSettings() {
     this.input.bindings = this.settings.bindings;
+    this.rd.lighting = this.settings.lighting;
+    this.fit();
     setVolume(this.settings.volume);
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings)); } catch {}
   }
@@ -220,13 +225,24 @@ class Game {
   addShards(n) { this.save.shards += n; this.persist(); }
   record(k, v) { if (k === "bestWave") this.save.bestWave = Math.max(this.save.bestWave, v); if (k === "deepest") this.save.deepest = Math.max(this.save.deepest, v); this.persist(); }
 
+  /**
+   * Fill the window: a whole pixel scale near the 480x270 design (round, not floor, so no thick borders),
+   * then the view grows or shrinks to cover the window at that scale (more or less world on the sides).
+   * Very wide or tall windows are clamped and letterboxed. Settings > Video can force the fixed 16:9 view.
+   */
   fit() {
-    const s = Math.max(1, Math.min(Math.floor(innerWidth / W), Math.floor(innerHeight / H)) || 1);
-    const scale = innerWidth / W >= 2 && innerHeight / H >= 2 ? s : Math.min(innerWidth / W, innerHeight / H);
+    const iw = innerWidth, ih = innerHeight, fixed = this.settings?.fitView === false;
+    const s = Math.max(1, Math.round(Math.min(iw / 480, ih / 270)));
+    let vw = fixed ? 480 : Math.floor(iw / s), vh = fixed ? 270 : Math.floor(ih / s);
+    vw = Math.max(400, Math.min(640, vw)) & ~1; vh = Math.max(226, Math.min(360, vh)) & ~1;
+    setView(vw, vh);
+    // whole pixels whenever the window allows it; a fractional scale only on tiny windows
+    const px = Math.min(s, iw / vw, ih / vh);
     const stage = document.getElementById("stage");
-    stage.style.width = W * scale + "px";
-    stage.style.height = H * scale + "px";
-    stage.style.setProperty("--u", scale + "px");
+    stage.style.width = W * px + "px";
+    stage.style.height = H * px + "px";
+    stage.style.setProperty("--u", px + "px");
+    if (this.world) this.world.snapCamera?.();
   }
 
   newGame() {

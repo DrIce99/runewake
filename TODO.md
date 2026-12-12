@@ -2,11 +2,11 @@
 
 Le grandi tappe, in ordine sparso. DESIGN.md descrive com'è il gioco adesso; qui c'è quello che manca.
 
-## QoL update
-- [ ] La finestra del gioco si adatta allo schermo del giocatore (risoluzione interna variabile, non solo 480x270 a scala intera; HUD che segue).
-- [ ] Schermata del personaggio: statistiche di Wren (vita, rigenerazione, attacco, critico, danno critico, stordimento, stance...).
-- [ ] Schermata delle armi con le statistiche di ognuna e il danno base di ogni singolo colpo delle mosse.
-- [ ] Ogni livello dà un punto abilità da spendere in una statistica (vita, rigenerazione, attacco, critico, ...).
+## QoL update (fatto)
+- [x] La finestra del gioco si adatta allo schermo del giocatore (risoluzione interna variabile, non solo 480x270 a scala intera; HUD che segue).
+- [x] Schermata del personaggio: statistiche di Wren (vita, rigenerazione, attacco, critico, danno critico, stordimento, stance...).
+- [x] Schermata delle armi con le statistiche di ognuna e il danno base di ogni singolo colpo delle mosse.
+- [x] Ogni livello dà un punto abilità da spendere in una statistica (vita, rigenerazione, attacco, critico, ...).
 
 ## Dungeon update
 - [ ] Stanze diverse alla Soul Knight: negozio, forgia, teletrasporto, stanza del tesoro, santuario, sfida.

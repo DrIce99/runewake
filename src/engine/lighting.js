@@ -104,7 +104,8 @@ export class LightMap {
 export function applyLight(frame, lm, W, H, bayer) {
   const C = frame.color, D = frame.depth, { buf: b, gx0, gy0, gw } = lm, ox = frame.ox, oy = frame.oy;
   // per screen column: the cell and the blend, the same for every row
-  const ci = applyLight.ci ??= new Int32Array(W), cf = applyLight.cf ??= new Float32Array(W);
+  if (applyLight.ci?.length !== W) { applyLight.ci = new Int32Array(W); applyLight.cf = new Float32Array(W); }
+  const ci = applyLight.ci, cf = applyLight.cf;
   for (let x = 0; x < W; x++) { const fx = (ox + x) / CELL - gx0; ci[x] = Math.floor(fx); cf[x] = fx - ci[x]; }
   for (let y = 0; y < H; y++) {
     const fy = (oy + y) / CELL - gy0, j = Math.floor(fy), v = fy - j, r0 = j * gw, r1 = r0 + gw;

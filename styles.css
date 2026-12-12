@@ -190,7 +190,7 @@ kbd { font-family: "Handjet"; font-weight: 700; display: inline-grid; place-item
 #menu .act:disabled { color: #635e83; cursor: default; border-color: transparent; }
 #menu .act.buy { border-color: var(--sigillo); color: var(--sigillo); }
 #menu .act.equip:hover, #menu .act.buy:hover { background: rgba(63, 240, 216, .08); }
-#menu.menu-forge, #menu.menu-settings, #menu.menu-pause, #menu.menu-archive, #menu.menu-results, #menu.menu-grimoire, #menu.menu-map { background: rgba(20, 15, 34, .94); }
+#menu.menu-forge, #menu.menu-settings, #menu.menu-pause, #menu.menu-archive, #menu.menu-results, #menu.menu-grimoire, #menu.menu-map, #menu.menu-stats { background: rgba(20, 15, 34, .94); }
 #menu.menu-grimoire { padding: calc(var(--u) * 12) calc(var(--u) * 26); overflow-y: auto; }
 #menu.menu-grimoire .entry p { font-size: calc(var(--u) * 6); }
 #menu.menu-grimoire nav.row { position: absolute; top: calc(var(--u) * 12); right: calc(var(--u) * 26); margin: 0; }
@@ -248,3 +248,33 @@ kbd { font-family: "Handjet"; font-weight: 700; display: inline-grid; place-item
 #menu .slots .slot.locked { opacity: .45; }
 #menu .entry.rar2 h5 { color: var(--etere); }
 #menu .entry.rar3 h5 { color: var(--sigillo); }
+
+/* statistics */
+#menu.menu-stats { padding: calc(var(--u) * 12) calc(var(--u) * 26); overflow-y: auto; }
+#menu.menu-stats nav.row.close { position: absolute; top: calc(var(--u) * 12); right: calc(var(--u) * 26); margin: 0; }
+#menu .wtabs { display: flex; flex-wrap: wrap; gap: calc(var(--u) * 2); margin: calc(var(--u) * 2) 0 calc(var(--u) * 5); }
+#menu .badge { display: inline-block; min-width: calc(var(--u) * 7); padding: 0 calc(var(--u) * 1.5); background: var(--sigillo); color: var(--notte); font-size: calc(var(--u) * 6); text-align: center; }
+#menu .stat-cols { display: grid; grid-template-columns: 1fr 1.3fr; gap: calc(var(--u) * 14); align-items: start; }
+#menu .stat-cols h4 .meta { font-size: calc(var(--u) * 6.5); color: var(--etere); margin-left: calc(var(--u) * 3); }
+#menu dl.sheet { display: grid; grid-template-columns: max-content 1fr; gap: calc(var(--u) * 1.5) calc(var(--u) * 8); margin: 0 0 calc(var(--u) * 6); font-size: calc(var(--u) * 7); }
+#menu dl.sheet dt { color: var(--cenere); }
+#menu dl.sheet dd { margin: 0; color: var(--osso); font-variant-numeric: tabular-nums; }
+#menu dl.sheet.inline { grid-template-columns: repeat(6, max-content max-content); gap: calc(var(--u) * 1) calc(var(--u) * 4); }
+#menu .attr { display: grid; grid-template-columns: 1fr calc(var(--u) * 12) calc(var(--u) * 34) max-content; align-items: center; gap: 0 calc(var(--u) * 3); padding: calc(var(--u) * 2) 0; border-top: var(--u) solid var(--pietra-2); }
+#menu .attr .an { color: var(--osso); font-size: calc(var(--u) * 7.5); }
+#menu .attr .ap { color: var(--sigillo); text-align: right; font-size: calc(var(--u) * 8); font-variant-numeric: tabular-nums; }
+#menu .attr .av { color: var(--etere); font-size: calc(var(--u) * 6.5); }
+#menu .attr .ab { display: flex; gap: calc(var(--u) * 1.5); }
+#menu .attr .ab .act { min-width: calc(var(--u) * 10); }
+#menu .attr p { grid-column: 1 / -1; margin: calc(var(--u) * 0.5) 0 0; font-size: calc(var(--u) * 6); color: var(--cenere); }
+#menu table.moves { width: 100%; border-collapse: collapse; font-size: calc(var(--u) * 6.5); }
+#menu table.moves th { text-align: left; color: var(--cenere); font-weight: 400; padding: calc(var(--u) * 1) calc(var(--u) * 3); border-bottom: var(--u) solid var(--pietra-2); }
+#menu table.moves td { padding: calc(var(--u) * 1.5) calc(var(--u) * 3); border-bottom: var(--u) solid rgba(255,255,255,.05); color: var(--osso); font-variant-numeric: tabular-nums; }
+#menu table.moves td:first-child { color: var(--cenere); }
+#menu table.moves td small { color: var(--etere); font-size: 1em; margin-left: calc(var(--u) * 0.5); }
+#menu table.moves tr.on td:nth-child(2) { color: var(--etere); }
+#menu table.moves tr.locked td { color: #635e83; }
+#menu table.moves .meta { font-size: calc(var(--u) * 5.5); color: var(--sigillo); }
+#menu .wtabs .opt[aria-pressed="true"] { color: var(--etere); }
+#menu .wtabs .opt[aria-pressed="false"] { color: var(--cenere); }
+#menu .stat-cols h4 .meta { font-family: "Handjet", monospace; }

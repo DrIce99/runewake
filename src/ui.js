@@ -7,6 +7,7 @@ import { drawMap, explored } from "./minimap.js";
 import { WEAPONS, WEAPON_MAX, wxpFor, equipped } from "./game/weapons.js";
 import { SPELLS, SPELL_IDS, spellSlots, book } from "./game/spells.js";
 import { MATERIALS, MATERIAL_SLOTS, RARITY, bag } from "./game/materials.js";
+import { ATTRS, ATTR_IDS, spent, free, earned, attrMods } from "./game/points.js";
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
@@ -144,6 +145,88 @@ export class UI {
         b.slots[this.grimSlot] = id; sfx("confirm"); again();
       }));
       m.querySelectorAll("[data-forget]").forEach((el) => (el.onclick = () => { b.slots[b.slots.indexOf(el.dataset.forget)] = null; sfx("ui"); again(); }));
+      m.querySelector("[data-a=back]").onclick = () => { sfx("ui"); back ? back() : this.closeMenu(); };
+    });
+  }
+  /**
+   * Statistics (C): Wren's numbers with the skill points to spend, and every owned weapon with its moves and the
+   * base damage of each blow (and what it does now, with level, points and materials).
+   */
+  stats(back = null) {
+    const g = this.game, sv = g.save, st = g.stats, p = g.world?.player, pts = spent(sv), left = free(sv);
+    const atHome = g.world?.scene?.name === "home";
+    const tab = this.statTab ??= "char";
+    const e = equipped(sv), wd = e.def;
+    const pct = (v, d = 0) => `${(v * 100).toFixed(d)}%`;
+    let body = "";
+    if (tab === "char") {
+      const rows = [
+        ["Livello", `${sv.level}${sv.level < MAX_LEVEL ? ` (${sv.xp} / ${xpFor(sv.level)} XP)` : " (massimo)"}`],
+        ["Vita", `${Math.ceil(p?.hp ?? st.maxHp)} / ${st.maxHp}`],
+        ["Rigenerazione", st.regen ? `${st.regen.toFixed(2)} al secondo` : "nessuna"],
+        ["Attacco", `x${st.dmg.toFixed(2)}`],
+        ["Critico", `${pct(0.12 + (wd.crit ?? 0) + st.critRate, 1)} (danno ${pct(1.5 + st.critDmg)})`],
+        ["Stordimento", `+${pct(st.daze)}`],
+        ["Etere dai colpi", `+${pct(st.aether)}`],
+        ["Stance", `${Math.round((wd.poise ?? 18) * (1 + st.poise))} (${wd.name})`],
+      ];
+      const extra = [
+        st.leech && ["Furto vita", pct(st.leech)], st.burn && ["Bruciatura", `${st.burn} danni/s`], st.frost && ["Gelo", pct(st.frost)],
+        st.extraHit && ["Colpi extra", `+${st.extraHit} per mossa`], st.flurryHits && ["Raffiche", `+${st.flurryHits} colpi`],
+        st.charged && ["Attacco caricato", `+${pct(st.charged)}`], st.lowHp && ["A vita bassa", `+${pct(st.lowHp)} danno`],
+        st.perfectHeal && ["Cura sulla perfetta", `${st.perfectHeal} vita`], st.perfect && ["Finestra perfetta", `+${pct(st.perfect)}`],
+        st.sprint && ["Corsa", `+${pct(st.sprint)}`], st.flux && ["Flusso", `+${pct(st.flux)}`],
+      ].filter(Boolean);
+      const attrs = ATTR_IDS.map((id) => {
+        const a = ATTRS[id], n = pts[id];
+        return `<div class="attr"><span class="an">${a.name}</span><span class="ap">${n}</span><span class="av">${n ? a.fmt(attrMods(id, n)) : ""}</span>
+          <span class="ab">${atHome && n ? `<button class="act" data-minus="${id}">-</button>` : ""}<button class="act" data-plus="${id}" ${left ? "" : "disabled"}>+</button></span>
+          <p>${a.desc} Un punto: ${a.fmt(attrMods(id, 1))}.</p></div>`;
+      }).join("");
+      body = `
+        <div class="stat-cols">
+          <section><h4>Wren</h4><dl class="sheet">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
+            ${extra.length ? `<h4>Dai materiali</h4><dl class="sheet">${extra.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>` : ""}</section>
+          <section><h4>Punti abilità <span class="meta">${left} da spendere, ${earned(sv)} guadagnati</span></h4>
+            <p class="hint">Un punto a ogni livello. ${atHome ? "A casa puoi anche toglierli e ridistribuirli." : "Per ridistribuirli torna a casa."}</p>
+            <div class="attrs">${attrs}</div>
+            ${atHome ? `<nav class="row"><button data-a="respec">Ridistribuisci tutto</button></nav>` : ""}</section>
+        </div>`;
+    } else {
+      const owned = Object.keys(sv.weapons ?? {}).filter((id) => WEAPONS[id]);
+      const sel = this.statWeapon && owned.includes(this.statWeapon) ? this.statWeapon : e.id;
+      const W = WEAPONS[sel], ws = sv.weapons[sel];
+      const now = (h) => Math.round(h.dmg * st.dmg);
+      const hitsOf = (m) => m.hits.map((h) => {
+        const n = h.shot?.n ?? 1, b = Math.round(h.dmg);
+        return `${n > 1 ? `${n}x` : ""}${b}<small>${now(h) !== b ? `→${now(h)}` : ""}</small>`;
+      }).join(" + ");
+      const total = (m) => Math.round(m.hits.reduce((a, h) => a + h.dmg * (h.shot?.n ?? 1), 0));
+      const group = (title, table, inUse) => Object.entries(table ?? {}).map(([id, m]) => {
+        const locked = (m.unlock ?? 1) > ws.level, on = inUse(id);
+        return `<tr class="${locked ? "locked" : on ? "on" : ""}"><td>${title}</td><td>${m.name}${locked ? ` <span class="meta">liv. ${m.unlock}</span>` : on ? ` <span class="meta">in uso</span>` : ""}</td><td>${hitsOf(m)}</td><td>${total(m)}</td></tr>`;
+      }).join("");
+      const rows = group("Combo", W.combo, (id) => ws.combo?.includes(id)) + group("Caricato", W.charged, (id) => ws.charged === id)
+        + group("Contrattacco", W.counter, (id) => ws.counter === id) + (W.dash ? group("Scatto", { dash: W.dash }, () => true) : "");
+      body = `
+        <div class="wtabs">${owned.map((id) => `<button class="opt" data-w="${id}" aria-pressed="${id === sel}">${WEAPONS[id].name}</button>`).join("")}</div>
+        <dl class="sheet inline"><dt>Livello</dt><dd>${ws.level}${ws.level < WEAPON_MAX ? ` (${ws.xp} / ${wxpFor(ws.level)})` : " (massimo)"}</dd>
+          <dt>Danno</dt><dd>x${(W.dmg ?? 1).toFixed(2)}</dd><dt>Velocità</dt><dd>x${(W.speed ?? 1).toFixed(2)}</dd>
+          <dt>Stordimento</dt><dd>x${(W.daze ?? 1).toFixed(2)}</dd><dt>Critico</dt><dd>+${pct(W.crit ?? 0)}</dd><dt>Stance</dt><dd>${W.poise}</dd></dl>
+        <p class="hint">Danno base di ogni colpo; dopo la freccia, quanto fa adesso con livello, punti e materiali (prima dei critici). L'ultima colonna è il totale base della mossa.</p>
+        <table class="moves"><thead><tr><th>Tipo</th><th>Mossa</th><th>Colpi</th><th>Totale</th></tr></thead><tbody>${rows}</tbody></table>`;
+    }
+    this.openMenu("stats", `
+      <h3>Statistiche</h3>
+      <div class="wtabs top"><button class="opt" data-tab="char" aria-pressed="${tab === "char"}">Personaggio${left ? ` <span class="badge">${left}</span>` : ""}</button><button class="opt" data-tab="wpn" aria-pressed="${tab === "wpn"}">Armi</button></div>
+      ${body}
+      <nav class="row close"><button data-a="back">Chiudi ${this.kbd("stats")}</button></nav>`, (m) => {
+      const again = () => { g.refreshStats(); g.persist(); this.stats(back); };
+      m.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => { this.statTab = b.dataset.tab; sfx("ui"); this.stats(back); }));
+      m.querySelectorAll("[data-w]").forEach((b) => (b.onclick = () => { this.statWeapon = b.dataset.w; sfx("ui"); this.stats(back); }));
+      m.querySelectorAll("[data-plus]").forEach((b) => (b.onclick = () => { if (free(sv) > 0) { pts[b.dataset.plus]++; sfx("confirm"); again(); } }));
+      m.querySelectorAll("[data-minus]").forEach((b) => (b.onclick = () => { if (pts[b.dataset.minus] > 0) { pts[b.dataset.minus]--; sfx("ui"); again(); } }));
+      m.querySelector("[data-a=respec]")?.addEventListener("click", () => { for (const id of ATTR_IDS) pts[id] = 0; sfx("confirm"); again(); });
       m.querySelector("[data-a=back]").onclick = () => { sfx("ui"); back ? back() : this.closeMenu(); };
     });
   }
@@ -307,6 +390,7 @@ export class UI {
     if (is("pause")) return toggle("pause", () => this.pause());
     if (is("map")) return toggle("map", () => this.map());
     if (is("grimoire")) return toggle("grimoire", () => this.grimoire());
+    if (is("stats")) return toggle("stats", () => this.stats());
     if (is("gear")) return toggle("forge", () => { this.menuKind = "play"; this.forge(false, null); });
     if (is("settings")) return toggle("settings", () => { this.menuKind = "play"; this.settings(() => this.closeMenu()); });
     if (is("archive")) return toggle("archive", () => this.archive(null));
@@ -386,6 +470,8 @@ export class UI {
           <button class="opt" data-flag="numbers" aria-pressed="${st.numbers}">Numeri del danno</button>
           <button class="opt" data-flag="autoPause" aria-pressed="${st.autoPause}">Pausa se cambi finestra</button>
           <button class="opt" data-flag="shadows" aria-pressed="${st.shadows}">Ombre dinamiche</button>
+          <button class="opt" data-flag="lighting" aria-pressed="${st.lighting}">Luci realistiche</button>
+          <button class="opt" data-flag="fitView" aria-pressed="${st.fitView}">Adatta la vista allo schermo</button>
         </div>
       </section>
       <section>
@@ -465,6 +551,7 @@ export class UI {
         <button data-a="settings">Comandi e impostazioni ${this.kbd("settings")}</button>
         <button data-a="archive">Archivio dei frammenti ${this.kbd("archive")}</button>
         <button data-a="grimoire">Grimorio ${this.kbd("grimoire")}</button>
+        <button data-a="stats">Statistiche ${this.kbd("stats")}${free(this.game.save) ? ` <span class="badge">${free(this.game.save)}</span>` : ""}</button>
         ${inRun ? `<button data-a="leave">Abbandona e torna in città</button>` : ""}
       </nav>
       <p class="keys"><span>${this.kbd("map")} mappa</span><span>${this.kbd("hud")} interfaccia</span><span>${this.kbd("fullscreen")} schermo intero</span><span>${this.kbd("screenshot")} foto</span></p>`, (m) => {
@@ -472,6 +559,7 @@ export class UI {
       m.querySelector("[data-a=settings]").onclick = () => { sfx("ui"); this.settings(() => this.pause2()); };
       m.querySelector("[data-a=archive]").onclick = () => this.archive(() => this.pause2());
       m.querySelector("[data-a=grimoire]").onclick = () => { sfx("ui"); this.grimoire(() => this.pause2()); };
+      m.querySelector("[data-a=stats]").onclick = () => { sfx("ui"); this.stats(() => this.pause2()); };
       m.querySelector("[data-a=forge]").onclick = () => { sfx("ui"); this.forge(false, () => this.pause2()); };
       m.querySelector("[data-a=leave]")?.addEventListener("click", () => { this.closeMenu(); this.game.goto("city", this.game.world.scene.name); });
     });

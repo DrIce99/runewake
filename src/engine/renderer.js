@@ -3,27 +3,40 @@ import { createFrame, clearFrame, painterFor, composite } from "../../vendor/pix
 import { C } from "../palette.js";
 import { applyLight } from "./lighting.js";
 
-export const W = 480, H = 270;
+// The view size is live: it follows the window (see Game.fit), around 480x270 at a whole pixel scale.
+export let W = 480, H = 270;
+const views = new Set();
+/** Change the view size; every renderer reallocates its buffers. */
+export function setView(w, h) {
+  if (w === W && h === H) return false;
+  W = w; H = h;
+  for (const r of views) r.alloc();
+  return true;
+}
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16);
 export const bayer = (x, y) => BAYER[((y & 3) << 2) | (x & 3)];
 
 export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
-    canvas.width = W;
-    canvas.height = H;
     this.ctx = canvas.getContext("2d", { alpha: false });
+    this.alloc();
+    views.add(this);
+    this.p = null;
+    this.impact = null; // { t, x, y, angles }
+    this.aberr = 0;
+    this.wipe = 0; // 0 clear .. 1 covered
+    this.tint = 0; // red hurt flash
+  }
+  alloc() {
+    this.canvas.width = W;
+    this.canvas.height = H;
     this.img = this.ctx.createImageData(W, H);
     this.frame = createFrame(W, H);
     // depth buffer: per pixel, how near the camera the surface is. In this 3/4 view nearness is
     // ground y + height above the ground, so a wall's top, a head and a terrace all compare on one scale.
     this.frame.depth = new Float32Array(W * H);
     this.frame.depthBase = 1e6; // float32 keeps integers exact up to 16M: no rounding between outline and glyph
-    this.p = null;
-    this.impact = null; // { t, x, y, angles }
-    this.aberr = 0;
-    this.wipe = 0; // 0 clear .. 1 covered
-    this.tint = 0; // red hurt flash
   }
   begin(camX, camY) {
     const f = this.frame;
