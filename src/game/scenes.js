@@ -313,6 +313,13 @@ export function buildArena(game) {
     wave: 0, state: "intro", timer: 1.2, queue: [], alive: 0, exitOn: false,
     update(w, edt, rdt) {
       this.timer -= rdt;
+      if (game.coop?.isClient) {
+        // a guest's Arena follows the host's waves (netState and mirror below)
+        const boss = w.enemies.find((e) => e.T.boss && e.alive);
+        game.ui.boss(boss ? { name: boss.T.name, hp: boss.hp / boss.maxHp, daze: boss.daze / boss.T.dazeMax } : null);
+        game.ui.status(this.state === "fight" ? `Ondata ${this.wave}` : this.state === "break" ? `Pausa: ${Math.max(0, Math.ceil(this.timer))}` : `Ondata ${this.wave + 1}`, this.state === "fight" ? `${w.enemies.filter((e) => e.alive).length} nemici` : "");
+        return;
+      }
       if (this.state === "intro" && this.timer <= 0) this.startWave(w);
       if (this.state === "fight") {
         this.spawnT -= edt;
@@ -322,11 +329,18 @@ export function buildArena(game) {
         const boss = w.enemies.find((e) => e.T.boss && e.alive);
         game.ui.boss(boss ? { name: boss.T.name, hp: boss.hp / boss.maxHp, daze: boss.daze / boss.T.dazeMax } : null);
       }
-      if (this.state === "break" && this.timer <= 0) { this.setExit(w, false); this.state = "intro"; this.timer = 0.8; }
+      if (this.state === "break" && this.timer <= 0) { this.setExit(w, false); this.state = "intro"; this.timer = 0.8; game.coop?.event("setExit", false); }
       game.ui.status(this.state === "fight" ? `Ondata ${this.wave}` : this.state === "break" ? `Pausa: ${Math.ceil(this.timer)}` : `Ondata ${this.wave + 1}`, this.state === "fight" ? `${w.enemies.filter((e) => e.alive).length + this.queue.length} nemici` : this.state === "break" ? "Il portale riporta in città" : "");
+    },
+    netState(w, sx) { if (sx.st !== "break" || this.state === "break") this.timer = sx.timer; },
+    mirror: {
+      startWave(w, n) { this.wave = n - 1; this.startWave(w); this.queue = []; },
+      clearWave(w, n) { this.wave = n; this.clearWave(w); },
+      setExit(w, on) { this.setExit(w, on); if (!on) this.state = "intro"; },
     },
     startWave(w) {
       this.wave++;
+      game.coop?.event("startWave", this.wave);
       this.queue = waveRoster(this.wave);
       this.state = "fight";
       this.spawnT = 0;
@@ -342,9 +356,11 @@ export function buildArena(game) {
         y = center.y - 10 + Math.sin(a) * 230 * Math.sqrt(r);
         tries++;
       } while ((level.boxHits(x, y, 8, 6) || Math.hypot(x - p.x, y - p.y) < 110 || Math.hypot(x - p.x, y - p.y) > 300) && tries < 80);
-      w.enemies.push(new Enemy(type, x, y, { hpScale: 1 + (this.wave - 1) * 0.06, dmgScale: 1 + (this.wave - 1) * 0.04 }));
+      const party = 1 + 0.45 * ((game.coop?.count || 1) - 1);
+      w.enemies.push(new Enemy(type, x, y, { hpScale: (1 + (this.wave - 1) * 0.06) * party, dmgScale: 1 + (this.wave - 1) * 0.04 }));
     },
     clearWave(w) {
+      game.coop?.event("clearWave", this.wave);
       this.state = "break";
       this.timer = 7;
       game.ui.boss(null);
@@ -496,7 +512,7 @@ export function buildDungeon(game, floor = 1) {
     spawn: { x: start.cx * T + 8, y: start.cy * T + 20, face: Math.PI / 2 },
     rooms, current: null, stairsOpen: false,
     update(w, edt, rdt) {
-      const p = w.player, tx = p.x / T, ty = p.y / T;
+      const p = w.player, tx = p.x / T, ty = p.y / T, guest = game.coop?.isClient;
       for (const r of rooms) {
         const inside = tx > r.x0 + 0.6 && tx < r.x1 + 0.4 && ty > r.y0 + 0.6 && ty < r.y1 + 0.6;
         if (inside && !r.seen) {
@@ -506,14 +522,15 @@ export function buildDungeon(game, floor = 1) {
           else if (r.enc === "elite") game.ui.callout("Un'élite ti aspetta", "sigillo");
           else if (r.traps) game.ui.callout("Attento alle trappole", "hex");
         }
-        if (r.state === "idle" && inside) this.activate(w, r);
+        if (r.state === "idle" && inside && !guest) this.activate(w, r);
         trapTick(w, r, dmgScale);
       }
       if (this.current) {
-        const left = this.current.enemies.filter((e) => e.alive).length;
-        const b = this.current.enemies.find((e) => (e.T.boss || e.elite) && e.alive);
+        // a guest's foes are puppets of the host's: the host says when a room is clear
+        const foes = guest ? w.enemies : this.current.enemies, left = foes.filter((e) => e.alive).length;
+        const b = foes.find((e) => (e.T.boss || e.elite) && e.alive);
         game.ui.boss(b ? { name: b.T.name, hp: b.hp / b.maxHp, daze: b.daze / b.T.dazeMax } : null);
-        if (left === 0) this.clear(w, this.current);
+        if (left === 0 && !guest) this.clear(w, this.current);
       }
       const remaining = rooms.filter((r) => r.state !== "cleared").length;
       game.ui.status(`Piano ${floor}`, this.current ? `Sala sigillata: ${this.current.enemies.filter((e) => e.alive).length} nemici` : remaining ? `${remaining} sale da ripulire` : "Piano ripulito");
@@ -526,7 +543,26 @@ export function buildDungeon(game, floor = 1) {
       sfx("teleHex");
       r.mode = mode;
       r.wavesLeft = mode === "waves" ? 1 : mode === "challenge" ? 1 : 0;
+      game.coop?.event("activate", rooms.indexOf(r), mode);
       this.spawnWave(w, r, mode, 0);
+    },
+    // ---- the party: what a guest's scene does when the host says so
+    mirror: {
+      activate(w, i, mode) {
+        const r = rooms[i];
+        if (!r || r.state === "active") return;
+        r.state = "active"; r.mode = mode; this.current = r;
+        if (mode === "challenge") r.chal = "on";
+        for (const [x, y] of r.doors) level.dyn[y * W + x] = 1;
+        sfx("teleHex");
+      },
+      clear(w, i) { const r = rooms[i]; if (r && r.state !== "cleared") this.clear(w, r, true); },
+      wave() { game.ui.callout("Seconda ondata", "hex"); sfx("teleHex"); },
+    },
+    /** A guest asked the host for something (the challenge altar). */
+    netCall(w, fn, i) {
+      const r = rooms[i];
+      if (fn === "challenge" && r && !r.chal) { r.chal = "on"; this.activate(w, r, "challenge"); }
     },
     /** One wave of foes for room r: fewer per hall, each a real duel (two or three, up to five deep down). */
     spawnWave(w, r, mode, wave) {
@@ -546,7 +582,8 @@ export function buildDungeon(game, floor = 1) {
         if (wave) w.spawnFx(spawnPortal, { x, y, palette: RAMPS.hex }, y + 1);
         setTimeout(() => {
           if (game.world !== w) return;
-          const e = new Enemy(t, x, y, { hpScale: hpScale * hpMul, dmgScale, level });
+          const party = 1 + 0.45 * ((game.coop?.count || 1) - 1); // more players, tougher Hexborn
+          const e = new Enemy(t, x, y, { hpScale: hpScale * hpMul * party, dmgScale, level });
           if (elite) makeElite(e, w);
           r.enemies.push(e); w.enemies.push(e);
         }, (wave ? 700 : 0) + i * 160);
@@ -555,9 +592,12 @@ export function buildDungeon(game, floor = 1) {
       r.spawnedAt = w.time + (wave ? 0.7 : 0);
       if (!list.length) this.clear(w, r);
     },
-    clear(w, r) {
-      if (w.time - r.spawnedAt < 0.2 + r.pending * 0.17) return; // still arriving
-      if (r.wavesLeft > 0) { r.wavesLeft--; game.ui.callout("Seconda ondata", "hex"); sfx("teleHex"); return this.spawnWave(w, r, r.mode, 1); }
+    clear(w, r, mirrored = false) {
+      if (!mirrored) {
+        if (w.time - r.spawnedAt < 0.2 + r.pending * 0.17) return; // still arriving
+        if (r.wavesLeft > 0) { r.wavesLeft--; game.ui.callout("Seconda ondata", "hex"); sfx("teleHex"); game.coop?.event("wave"); return this.spawnWave(w, r, r.mode, 1); }
+        game.coop?.event("clear", rooms.indexOf(r));
+      }
       r.state = "cleared";
       this.current = null;
       game.ui.boss(null);

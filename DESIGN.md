@@ -198,6 +198,16 @@ ciechi: ci si va apposta) o sale di combattimento con forma, trappole e incontro
 non contano tra le sale da ripulire. Benedizioni e lavori di forgia vivono in `game.run`, che si azzera quando Wren
 esce dal Pozzo e si fonde con le statistiche come i materiali e i punti abilità.
 
+## Online (PeerJS)
+
+`src/net/coop.js`. L'host è l'autorità sui nemici (IA, comparse, stanze, ondate) e manda uno snapshot 15 volte al
+secondo; ogni giocatore simula la propria Wren in locale (niente ritardo sui comandi) e manda il suo stato 20 volte al
+secondo, che l'host rimbalza agli altri. Sugli ospiti i nemici sono marionette: seguono le posizioni dell'host e,
+quando l'host avvia un attacco, lo ripetono in locale, così bagliore, schivata e colpo si giudicano sulla macchina di
+chi schiva. I colpi di un ospite vanno all'host, che possiede la vita dei nemici; la morte arriva nello snapshot e
+ognuno raccoglie il proprio bottino e la propria esperienza. I nemici scelgono il giocatore più vicino; i gettoni di
+attacco crescono di uno per compagno e la vita dei nemici del 45% per compagno.
+
 ## Città
 
 Velgrim sale su una collina in cinque livelli dai bordi irregolari: Città bassa col Mercato e la casa di Wren (0),

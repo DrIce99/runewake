@@ -12,11 +12,12 @@ Le grandi tappe, in ordine sparso. DESIGN.md descrive com'è il gioco adesso; qu
 - [x] Stanze diverse alla Soul Knight: negozio, forgia, teletrasporto, stanza del tesoro, santuario, sfida.
 - [x] Più varietà nelle stanze con i nemici: forme, ostacoli, trappole, altezze, stanze con ondate, stanze con un'élite.
 
-## Online update
-- [ ] Gioco con gli amici condividendo un codice: chi invita ospita la lobby, fino a 4 giocatori.
-- [ ] Sopra la propria barra della vita, le statistiche essenziali degli altri giocatori.
-- [ ] Prima base già pronta: il gioco è un sito statico, si pubblica gratis (vedi DEPLOY.md). Per l'online serve in più un
-      canale tra i giocatori (WebRTC con un piccolo server di segnalazione, oppure un server WebSocket autoritativo).
+## Online update (fatto, prima versione)
+- [x] Gioco con gli amici condividendo un codice: chi invita ospita la lobby, fino a 4 giocatori (PeerJS, WebRTC).
+- [x] Sopra la propria barra della vita, le statistiche essenziali degli altri giocatori.
+- [ ] Prossimi passi: vedere gli effetti degli attacchi dei compagni (ora si vede la posa, non la scia né i proiettili),
+      la rete che regge una scheda in secondo piano (il browser rallenta i giochi nelle schede nascoste), i compagni
+      che si rianimano a vicenda stando vicini invece del timer.
 
 ## 3D update (la più desiderata)
 - [ ] Tutto il mondo in 3D simulato: terreno e architettura con volumi veri, camera inclinata, profondità coerente per

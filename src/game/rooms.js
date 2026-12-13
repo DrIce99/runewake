@@ -279,7 +279,11 @@ export function furnish(r, ctx) {
     const it = { x: X, y: Y + 10, r: 26, mark: sp.mark, label: "Tocca l'altare della sfida", action: (g) => {
       if (r.chal) return;
       g.ui.choice(sp.title, "Le porte si sigillano: un'élite e la sua scorta, poi una seconda ondata. Il premio è un materiale raro o meglio.", [
-        { label: "Accetta la sfida", desc: "Non si torna indietro finché non vinci.", pick: () => { r.chal = "on"; it.label = null; it.r = 0; ctx.scene.activate(g.world, r, "challenge"); } },
+        { label: "Accetta la sfida", desc: "Non si torna indietro finché non vinci.", pick: () => {
+          it.label = null; it.r = 0;
+          if (g.coop?.isClient) return g.coop.call("challenge", ctx.scene.rooms.indexOf(r)); // the host runs the fight
+          r.chal = "on"; ctx.scene.activate(g.world, r, "challenge");
+        } },
         { label: "Non ora", desc: "L'altare aspetta.", pick: () => {} },
       ]);
     } };

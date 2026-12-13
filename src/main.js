@@ -16,6 +16,7 @@ import { SPELLS, learn, book } from "./game/spells.js";
 import { MATERIALS, MATERIAL_SLOTS, RARITY, bag, materialMods } from "./game/materials.js";
 import { addPoints, spent, free } from "./game/points.js";
 import { startRun } from "./game/rooms.js";
+import { Coop } from "./net/coop.js";
 import { WEAPONS, WEAPON_MAX, wxpFor, equipped, migrateWeapons, newWeapon } from "./game/weapons.js";
 
 const SAVE_KEY = "runewake-save-v1";
@@ -34,6 +35,7 @@ class Game {
     this.save = this.load();
     this.state = "title";
     this.paused = false;
+    this.coop = new Coop(this); // online party (PeerJS)
     this.locked = false;
     this.world = null;
     this.trans = null;
@@ -187,6 +189,7 @@ class Game {
         aim: s.aim === "move" ? "move" : "mouse", bindings,
         volume: num(s.volume, def.volume, 0, 1), shake: num(s.shake, def.shake, 0, 1.5),
         numbers: s.numbers !== false, autoPause: s.autoPause !== false, shadows: s.shadows !== false, lighting: s.lighting !== false, fitView: s.fitView !== false,
+        nick: typeof s.nick === "string" ? s.nick.slice(0, 12) : "",
       };
     } catch {}
     setVolume(st.volume);
@@ -287,8 +290,10 @@ class Game {
     this.ui.status("", "");
   }
 
-  goto(where, arg, after) {
-    if (this.trans) return;
+  goto(where, arg, after, fromNet = false) {
+    // in a party the host leads: a guest's world follows the host's scene changes
+    if (this.coop.isClient && !fromNet) { this.ui.callout("Nella stanza decide l'host dove andare", "etere"); return; }
+    if (this.trans && !fromNet) return;
     sfx("door");
     this.trans = { t: 0, phase: "out", where, arg, after };
   }
@@ -300,7 +305,7 @@ class Game {
     if (where === "city") return buildCity(this, arg);
     if (where === "arena") return buildArena(this);
     if (where === "dungeon") {
-      if (arg === 1) this.save.runSeed = (Math.random() * 1e6) | 0;
+      if (arg === 1 && !this.coop.isClient) this.save.runSeed = (Math.random() * 1e6) | 0;
       this.record("deepest", arg);
       return buildDungeon(this, arg);
     }
@@ -352,6 +357,7 @@ class Game {
           const sc = this.buildScene(tr.where, tr.arg);
           if (tr.arg === "death" || tr.arg === "new") { this.world = null; }
           this.setScene(sc);
+          this.coop.onScene(sc, tr.where, tr.arg);
           if (tr.arg === "death") this.world.player.hp = this.world.player.maxHp;
           this.ui.place(sc.title, sc.subtitle);
           tr.phase = "in"; tr.t = 0;
@@ -363,7 +369,8 @@ class Game {
       }
     }
     if (!w) return;
-    const frozen = this.paused || this.locked || this.state === "title";
+    // in a party the world never stops for one player's menu or dialogue: their input does
+    const frozen = this.coop.active ? this.state === "title" : this.paused || this.locked || this.state === "title";
     if (this.state === "title") {
       // drift the camera over the room
       w.time += rdt;
@@ -372,13 +379,14 @@ class Game {
       for (const pr of w.props) pr.update?.(rdt, w);
       w.player.anim.t += rdt;
     } else if (!frozen) {
-      this.input.enabled = !this.locked && !this.trans;
+      this.input.enabled = !this.locked && !this.trans && !this.paused;
       w.update(rdt);
       this.input.enabled = true;
+      this.coop.tick(rdt);
       // interactions
       const p = w.player;
       let best = null, bd = 1e9;
-      if (p.alive && !this.locked && !this.trans && w.enemies.every((e) => !e.alive) ) {
+      if (p.alive && !this.locked && !this.paused && !this.trans && w.enemies.every((e) => !e.alive) ) {
         for (const it of w.interactables) { const d = Math.hypot(it.x - p.x, it.y - p.y); if (d < it.r && d < bd) { bd = d; best = it; } }
       }
       this.ui.prompt(best?.label);

@@ -48,7 +48,7 @@ export class Input {
     this.enabled = true;
     this.capturing = false; // the settings screen is listening for a new binding
     addEventListener("keydown", (e) => {
-      if (this.capturing) return;
+      if (this.capturing || e.target?.closest?.("input, textarea")) return;
       const c = e.code || e.key;
       if (c === "Space" || c === "Tab" || c.startsWith("Arrow") || /^F\d+$/.test(c) && c !== "F5" && c !== "F12") e.preventDefault();
       if (!this.down.has(c)) this.hit.add(c);

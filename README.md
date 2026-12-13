@@ -110,6 +110,11 @@ L'arma non fa parte della skin: le armi diventeranno oggetti con un moveset prop
   dal piano 2 trappole a punte (lampeggiano magenta prima di scattare, colpiscono anche i nemici).
   Incontri diversi: normale, sciame (tanti Mutaforma deboli), ondate (una seconda ondata), élite (bordo d'oro,
   più vita e danno, lascia sempre un materiale).
+- **Gioca con gli amici** (menu di pausa o schermata iniziale): crea una stanza e condividi il codice di 5 lettere,
+  oppure entra con quello di un amico. Fino a 4 giocatori; l'host decide dove si va e gli altri lo seguono.
+  Ognuno ha il suo bottino e la sua esperienza; i nemici hanno più vita in gruppo. Chi cade si rialza dopo 6 secondi
+  accanto a un compagno, finché qualcuno è in piedi. Si collega tramite il server gratuito di PeerJS (WebRTC,
+  browser con browser): non serve un server tuo.
 - **Grimorio** (B): le pergamene trovate (casa, Pozzo, ondate dell'Arena) insegnano incantesimi, 12 in tutto.
   Si memorizzano negli slot (2, poi fino a 4 col livello) e si lanciano con 1-4, consumando Etere.
 
@@ -128,6 +133,9 @@ src/game/abilities.js      gli incantesimi: tempi d'impatto, danni, effetti pixe
 src/game/player.js         Wren: combo, scatto, parata, abilità, sciarpa fisica, x-ray dietro i muri
 src/game/enemies.js        Hexborn: Mutaforma, Lanciere, Cecchino, Custode (boss)
 src/game/scenes.js         casa, città, Arena (ondate), Pozzo (piani procedurali)
+src/game/rooms.js          stanze speciali, forme delle sale, trappole, élite
+src/net/coop.js            online con PeerJS: stanza, compagni, nemici sincronizzati
+vendor/peerjs/peer.mjs     PeerJS 1.5 (MIT) in un solo modulo
 src/game/story.js          frammenti di storia e dialoghi degli abitanti
 vendor/pixelfx/            pixelfx (MIT): tutto il core e gli effetti usati dal gioco. Gli altri 200+ effetti si copiano da src/fx della repo originale.
                            Patch segnate "Runewake patch": core/rig.js (parte del corpo, tono e profondità per pixel),

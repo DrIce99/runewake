@@ -23,6 +23,7 @@ export class UI {
     addEventListener("keydown", (e) => {
       const k = e.key.toLowerCase();
       if (game.input.capturing) return;
+      if (e.target?.closest?.("input, textarea") && k !== "escape") return; // typing a name or a room code
       const advanceKey = k === " " || k === "enter" || game.input.codes("interact").includes(e.code) || game.input.codes("parry").includes(e.code);
       if (this.dialogQ && advanceKey) { e.preventDefault(); this.advance(); }
       else if (this.dialogQ && k === "escape") { e.preventDefault(); this.skipDialog(); }
@@ -147,6 +148,51 @@ export class UI {
       m.querySelectorAll("[data-forget]").forEach((el) => (el.onclick = () => { b.slots[b.slots.indexOf(el.dataset.forget)] = null; sfx("ui"); again(); }));
       m.querySelector("[data-a=back]").onclick = () => { sfx("ui"); back ? back() : this.closeMenu(); };
     });
+  }
+  /**
+   * Online play (PeerJS): open a room and share its 5-letter code, or type a friend's code to join. Up to 4 players;
+   * the host leads (scene changes, foes), everyone keeps their own loot.
+   */
+  online(back = null) {
+    const g = this.game, co = g.coop, me = g.settings;
+    const players = [...co.infos.entries()].sort((a, b) => a[1].slot - b[1].slot).map(([id, i]) =>
+      `<li><b class="s${i.slot}">${(i.name || "Wren").replace(/[<>&]/g, "")}</b> <span class="meta">liv. ${i.lv}${i.slot === 0 ? ", host" : ""}${id === co.myId ? ", tu" : ""}</span></li>`).join("");
+    const body = !co.active ? `
+        <div class="lobby">
+          <section><h4>Crea una stanza</h4><p class="hint">Diventi l'host: gli altri entrano col codice e ti seguono in città, nell'Arena e nel Pozzo.</p>
+            <nav class="row"><button data-a="host" ${co.peer ? "disabled" : ""}>Crea una stanza</button></nav></section>
+          <section><h4>Entra in una stanza</h4><p class="hint">Scrivi il codice che ti ha dato l'host.</p>
+            <div class="joinrow"><input id="room-code" maxlength="5" placeholder="CODICE" autocomplete="off" spellcheck="false"><button data-a="join" ${co.peer ? "disabled" : ""}>Entra</button></div></section>
+        </div>` : `
+        ${co.isHost ? `<div class="roomcode"><span class="meta">Codice della stanza</span><b>${co.code}</b><button data-a="copy">Copia il codice</button></div>` : `<p class="sub">Sei nella stanza ${co.code}. Decide l'host dove andare.</p>`}
+        <h4>Giocatori ${co.count} di 4</h4><ul class="players">${players}</ul>`;
+    this.openMenu("online", `
+      <h3>Gioca con gli amici</h3>
+      <label class="field"><span>Il tuo nome</span><input id="nick" maxlength="12" value="${(me.nick || "Wren").replace(/"/g, "")}" autocomplete="off" spellcheck="false" ${co.active ? "disabled" : ""}></label>
+      ${body}
+      <p class="netstatus">${co.status || ""}</p>
+      <nav class="row">${co.active ? `<button data-a="leave">${co.isHost ? "Chiudi la stanza" : "Esci dalla stanza"}</button>` : ""}<button data-a="back">Indietro</button></nav>`, (m) => {
+      const again = () => { if (this.menuKind === "online" && this.menuOpen) this.online(back); };
+      this.offCoop?.(); this.offCoop = co.onChange(again);
+      const nick = m.querySelector("#nick");
+      nick.onchange = () => { me.nick = nick.value.trim().slice(0, 12) || "Wren"; g.saveSettings(); };
+      m.querySelector("[data-a=host]")?.addEventListener("click", () => { nick.onchange(); sfx("ui"); co.host(); again(); });
+      const code = m.querySelector("#room-code");
+      const join = () => { nick.onchange(); sfx("ui"); co.join(code.value); again(); };
+      m.querySelector("[data-a=join]")?.addEventListener("click", join);
+      code?.addEventListener("keydown", (e) => { if (e.key === "Enter") join(); });
+      m.querySelector("[data-a=copy]")?.addEventListener("click", () => { navigator.clipboard?.writeText(co.code); this.callout("Codice copiato", "etere"); });
+      m.querySelector("[data-a=leave]")?.addEventListener("click", () => { sfx("ui"); co.leave(co.isHost ? "Stanza chiusa" : "Sei uscita dalla stanza"); again(); });
+      m.querySelector("[data-a=back]").onclick = () => { sfx("ui"); this.offCoop?.(); back ? back() : this.closeMenu(); };
+    });
+  }
+  /** The party, above Wren's own life bar: name, level and life of everyone else. */
+  party(list) {
+    const el = (this.partyEl ??= document.getElementById("party"));
+    const sig = list.map((p) => `${p.name}|${p.lv}|${p.alive}|${Math.round((p.hp / Math.max(1, p.maxHp)) * 40)}`).join(",");
+    if (sig === this.partySig) return;
+    this.partySig = sig;
+    el.innerHTML = list.map((p) => `<div class="pm s${p.slot}${p.alive ? "" : " down"}"><span class="pn">${String(p.name).replace(/[<>&]/g, "")}</span><span class="pl">liv. ${p.lv}</span><i style="--f:${Math.max(0, Math.min(1, p.hp / Math.max(1, p.maxHp)))}"></i></div>`).join("");
   }
   /**
    * A choice: a short list of options (blessings, forge work, teleport destinations). Picking one closes the menu
@@ -440,12 +486,15 @@ export class UI {
       <nav>
         ${hasSave ? `<button data-a="continue">Continua</button>` : ""}
         <button data-a="new">${hasSave ? "Ricomincia da capo" : "Nuova partita"}</button>
+        <button data-a="online">Gioca con gli amici</button>
         <button data-a="settings">Comandi e impostazioni</button>
       </nav>
       <p class="foot">Effetti e scheletro dei personaggi: pixelfx di Patch (MIT)</p>`, (m) => {
       m.querySelector("[data-a=new]").onclick = () => { sfx("confirm"); this.closeMenu(); this.game.newGame(); };
       m.querySelector("[data-a=continue]")?.addEventListener("click", () => { sfx("confirm"); this.closeMenu(); this.game.continueGame(); });
       m.querySelector("[data-a=settings]").onclick = () => { sfx("ui"); this.settings(() => this.title(hasSave)); };
+      // into the game first (your save, or a new one), then the lobby
+      m.querySelector("[data-a=online]").onclick = () => { sfx("confirm"); this.closeMenu(); hasSave ? this.game.continueGame() : this.game.newGame(); setTimeout(() => this.online(), 900); };
     });
   }
   settings(back) {
@@ -566,6 +615,7 @@ export class UI {
         <button data-a="settings">Comandi e impostazioni ${this.kbd("settings")}</button>
         <button data-a="archive">Archivio dei frammenti ${this.kbd("archive")}</button>
         <button data-a="grimoire">Grimorio ${this.kbd("grimoire")}</button>
+        <button data-a="online">Gioca con gli amici${this.game.coop.active ? ` <span class="badge">${this.game.coop.count}</span>` : ""}</button>
         <button data-a="stats">Statistiche ${this.kbd("stats")}${free(this.game.save) ? ` <span class="badge">${free(this.game.save)}</span>` : ""}</button>
         ${inRun ? `<button data-a="leave">Abbandona e torna in città</button>` : ""}
       </nav>
@@ -575,6 +625,7 @@ export class UI {
       m.querySelector("[data-a=archive]").onclick = () => this.archive(() => this.pause2());
       m.querySelector("[data-a=grimoire]").onclick = () => { sfx("ui"); this.grimoire(() => this.pause2()); };
       m.querySelector("[data-a=stats]").onclick = () => { sfx("ui"); this.stats(() => this.pause2()); };
+      m.querySelector("[data-a=online]").onclick = () => { sfx("ui"); this.online(() => this.pause2()); };
       m.querySelector("[data-a=forge]").onclick = () => { sfx("ui"); this.forge(false, () => this.pause2()); };
       m.querySelector("[data-a=leave]")?.addEventListener("click", () => { this.closeMenu(); this.game.goto("city", this.game.world.scene.name); });
     });

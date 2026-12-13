@@ -302,6 +302,7 @@ export class World {
     for (const e of this.enemies) items.push({ y: e.y, z: e.h, d: () => e.draw(rd, this) });
     for (const p of this.projectiles) items.push({ y: p.y, z: p.z, d: () => p.draw(rd, this) });
     if (this.player) items.push({ y: this.player.y, z: this.player.h, d: () => this.player.draw(rd, this) });
+    for (const g of this.remotes ?? []) if (g.seen) { items.push({ y: g.y, z: g.h, d: () => g.draw(rd, this) }); items.push({ y: g.y - 0.5, z: g.h, d: () => rd.shadow(g.x, g.y, 6, 2, 0.35) }); }
     // dynamic shadows: everyone near a lamp throws a long shadow away from it. Sorted just before its owner, so it
     // lands on whatever ground (or terrace) is under them and anything further south still covers it
     const shadowOf = (o, z, wd, sc) => items.push({ y: o.y - 0.5, z, d: () => this.castShadows(rd, o.x, o.y, wd, sc) });
@@ -324,6 +325,7 @@ export class World {
     p.reset(); p.place(0, 0);
     rd.top();
     for (const e of this.enemies) lift(e.h, () => { p.reset(); p.place(0, 0); e.drawOverhead?.(rd, this); });
+    for (const g of this.remotes ?? []) g.drawTag(rd);
     p.reset(); p.place(0, 0);
     for (const n of this.numbers) {
       const crit = n.kind === "crit", a = n.t > 0.6 ? 1 - (n.t - 0.6) / 0.3 : 1;
@@ -345,6 +347,7 @@ export class World {
     const p = this.player;
     // Wren carries a little aether light; brighter when the mantle is up
     if (p?.alive) lm.add(p.x, p.y - 8, p.mantle ? 70 : 54, R.aether[4], p.mantle ? 0.45 : 0.26);
+    for (const g of this.remotes ?? []) if (g.seen && g.alive) lm.add(g.x, g.y - 8, 50, R.aether[4], 0.22);
     for (const e of this.enemies) {
       if (!e.alive) continue;
       if (e.state === "windup" && e.atk) {

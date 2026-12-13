@@ -144,8 +144,30 @@ export class Enemy {
   get pose() { return this.curPose ?? this.T.idle; }
 
   // ------------------------------------------------------------ AI
+  /**
+   * Whom this foe is after. Alone: Wren. In a party (on the host): the nearest player standing, re-chosen now and
+   * then so it doesn't flicker between two. On a guest (a puppet): whoever the host says.
+   */
+  foe(w) {
+    if (this.puppet) {
+      const id = this.net?.tgt, coop = w.game.coop;
+      this._foe = !id || id === coop?.myId ? w.player : coop?.ghosts.get(id) ?? w.player;
+      return this._foe;
+    }
+    if (!w.remotes?.length) return (this._foe = w.player);
+    this.foeT = (this.foeT ?? 0) - (w.edt ?? 0.016);
+    const ok = (p) => p && p.alive !== false && p.state !== "dead";
+    if (!ok(this._foe) || this.foeT <= 0) {
+      this.foeT = 0.8;
+      let best = this._foe && ok(this._foe) ? this._foe : w.player, bd = Math.hypot(best.x - this.x, best.y - this.y) - 30; // keep the current one unless another is clearly nearer
+      for (const p of [w.player, ...w.remotes]) if (ok(p)) { const d = Math.hypot(p.x - this.x, p.y - this.y); if (d < bd) { bd = d; best = p; } }
+      this._foe = best;
+    }
+    return this._foe;
+  }
   update(dt, w) {
     if (!this.alive) return;
+    if (this.puppet) return this.puppetUpdate(dt, w);
     this.h = w.level.heightAt(this.x, this.y);
     if (dt === 0) return; // time stopped
     this.statusTick(dt, w);
@@ -156,7 +178,7 @@ export class Enemy {
     // the stance comes back after a moment without being hit
     this.poiseT = (this.poiseT ?? 0) + dt;
     if (this.poiseT > 1.6) this.poise = this.T.poise;
-    const p = w.player, dx = p.x - this.x, dy = p.y - this.y, dist = Math.hypot(dx, dy), toP = Math.atan2(dy, dx);
+    const p = this.foe(w), dx = p.x - this.x, dy = p.y - this.y, dist = Math.hypot(dx, dy), toP = Math.atan2(dy, dx);
     // knockback
     if (this.vx || this.vy) {
       this.moveBy(this.vx * dt, this.vy * dt, w);
@@ -191,7 +213,7 @@ export class Enemy {
   moveBy(dx, dy, w) { const m = w.level.move(this.x, this.y, dx, dy, 5, 3); this.x = m.x; this.y = m.y; return m; }
 
   chase(dt, w, dist, toP) {
-    const T = this.T, p = w.player;
+    const T = this.T, p = this.foe(w);
     this.cd -= dt;
     this.face = turnToward(this.face, toP, dt * 8);
     if (p.state === "dead") return;
@@ -224,7 +246,8 @@ export class Enemy {
     }
   }
   startAttack(a, w, chained = false) {
-    if (!this.T.boss && !chained) { w.tokens--; this.token = true; }
+    if (!this.T.boss && !chained && !this.puppet) { w.tokens--; this.token = true; }
+    this.aseq = (this.aseq ?? 0) + 1; this.ai = this.T.attacks.indexOf(a); // for the party: guests replay it
     this.atk = { a, tau: -a.windup, hit: false, shots: 0, glint: false, lastX: 0, att: { dmg: Math.round(a.dmg * this.dmgScale), color: a.color } };
     this.state = "windup";
     this.t = 0;
@@ -255,7 +278,7 @@ export class Enemy {
     if (tau >= 0) {
       this.state = "strike";
       const fwd = (x - A.lastX) * 0.8 + (a.lunge && tau < 0.1 ? a.lunge * dt : 0);
-      if (fwd && dist > this.r + w.player.r + 2) this.moveBy(Math.cos(this.face) * fwd, Math.sin(this.face) * fwd, w);
+      if (fwd && dist > this.r + (this._foe?.r ?? 6) + 2) this.moveBy(Math.cos(this.face) * fwd, Math.sin(this.face) * fwd, w);
       if (!A.fxDone) {
         A.fxDone = true;
         if (a.fx) w.aimedFx(a.mod, this.x, this.y, this.face, { palette: a.color === "gold" ? FXPAL.seal : FXPAL.hex, sparks: a.color === "gold" ? FXPAL.sealSparks : FXPAL.hexSparks, stone: RAMPS.stone[5] });
@@ -292,7 +315,8 @@ export class Enemy {
     if (spots.some(inside)) p.receive(w, this.atk.att, this);
   }
   endAttack(w, a) {
-    if (a.next !== undefined && this.state !== "hurt" && w.player.state !== "dead") {
+    if (this.puppet) { this.atk = null; this.state = "chase"; this.t = 0; return; } // the host decides what comes next
+    if (a.next !== undefined && this.state !== "hurt" && this.foe(w).state !== "dead") {
       // the string goes on: same token, next blow, its own telegraph
       this.startAttack(this.T.attacks[a.next], w, true);
       this.atk.tau = -this.T.attacks[a.next].windup;
@@ -337,7 +361,7 @@ export class Enemy {
   }
   /** A grenade: thrown at where you stand when it leaves the hand. */
   updateLob(dt, w, A) {
-    const a = A.a, p = w.player;
+    const a = A.a, p = this.foe(w);
     this.curPose = A.tau < 0 ? { ...this.T.idle, crouch: 3, fx: -4, fy: -32, lean: -4 } : { ...this.T.idle, fx: 20, fy: -26, lean: 4 };
     if (A.tau >= 0 && !A.thrown) {
       A.thrown = true;
@@ -349,7 +373,7 @@ export class Enemy {
   }
   /** The Warden's fire: pillars erupt one after another where you stand. */
   updatePillar(dt, w, A) {
-    const a = A.a, p = w.player;
+    const a = A.a, p = this.foe(w);
     this.curPose = A.tau < 0 ? { ...this.T.idle, crouch: 6, fy: -30, sa: -1.6, lean: -2 } : { ...this.T.idle, crouch: 8, fy: -8, sa: 1.4, lean: 6 };
     if (A.tau >= 0) {
       this.state = "strike";
@@ -398,8 +422,50 @@ export class Enemy {
   }
 
   // ------------------------------------------------------------ taking hits
+  /**
+   * A puppet (a foe on a guest's screen): it follows the host's positions and states, and replays the host's attacks
+   * here, so the flare, the dodge and the hit are judged where the dodging player is.
+   */
+  puppetUpdate(dt, w) {
+    const n = this.net;
+    this.h = w.level.heightAt(this.x, this.y);
+    if (!n || dt === 0) return;
+    this.t += dt;
+    this.flash = Math.max(0, this.flash - dt);
+    this.shownBar = Math.max(0, this.shownBar - dt);
+    const busy = this.state === "windup" || this.state === "strike";
+    const k = Math.min(1, dt * (busy ? 4 : 10)), ox = this.x, oy = this.y;
+    this.x += (n.x - this.x) * k; this.y += (n.y - this.y) * k;
+    if (Math.hypot(n.x - this.x, n.y - this.y) > 90) { this.x = n.x; this.y = n.y; }
+    this.spawning = n.st === "spawn";
+    if (n.aseq !== this.aseqSeen) {
+      this.aseqSeen = n.aseq;
+      const a = this.T.attacks[n.ai];
+      if (a && !this.spawning) { this.dropAttackFx?.(); this.startAttack(a, w, true); this.atk.tau = Math.max(this.atk.tau, n.tau); }
+    }
+    const f = this.foe(w), dist = Math.hypot(f.x - this.x, f.y - this.y), toP = Math.atan2(f.y - this.y, f.x - this.x);
+    if (this.state === "windup" || this.state === "strike") return this.updateAttack(dt, w, dist, toP);
+    const st = n.st === "windup" || n.st === "strike" ? "chase" : n.st;
+    if (st === "stagger" && this.state !== "stagger") this.stun ??= w.spawnFx(stunned, { x: this.x, y: this.y - 40, palette: RAMPS.seal.slice(0, 7), birds: ["#1a1422", "#ff3d7f", "#ffd0df", "#ffffff"], seed: this.id }, this.y + 1, { follow: () => [this.x, this.y - 40], dy: 41 });
+    if (st !== "stagger" && this.stun) { this.stun.fx.stop(); this.stun = null; }
+    this.state = st;
+    let d = n.face - this.face; d = Math.atan2(Math.sin(d), Math.cos(d));
+    this.face += d * Math.min(1, dt * 10);
+    const moving = Math.hypot(this.x - ox, this.y - oy) > dt * 8;
+    this.walkT = (this.walkT ?? 0) + (moving ? dt : 0);
+    this.curPose = st === "stagger" || st === "hurt" ? P.STAGGER(this.T.idle) : st === "recoil" ? { ...P.STAGGER(this.T.idle), lean: -10, crouch: 5 } : moving ? poseAt(P.walkTrack(this.T.idle, 6, 0.5), this.walkT % 0.5) : this.T.idle;
+  }
   takeHit(w, h) {
     if (!this.alive || this.spawning) return;
+    if (this.puppet) {
+      // a guest's blow: shown here at once, applied by the host (which owns the foe's health)
+      const dmg = Math.round(h.dmg * (this.state === "stagger" ? 1.6 : 1));
+      this.hp = Math.max(1, this.hp - dmg); this.predUntil = w.time + 0.5;
+      this.flash = 0.08; this.shownBar = 2.5;
+      w.number(this.x, this.y - 44, dmg, h.crit || this.state === "stagger" ? "crit" : "n", this.h);
+      w.game.coop?.sendHit(this, h);
+      return;
+    }
     const staggered = this.state === "stagger";
     let dmg = Math.round(h.dmg * (staggered ? 1.6 : 1));
     this.hp -= dmg;

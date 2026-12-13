@@ -11,5 +11,8 @@
     "esbuild": "^0.28.2"
   },
   "type": "module",
-  "private": true
+  "private": true,
+  "dependencies": {
+    "peerjs": "^1.5.5"
+  }
 }

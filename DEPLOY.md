@@ -29,3 +29,18 @@ Il workflow è in `deploy/github-pages.yml`: spostalo in `.github/workflows/page
 ## Netlify o un server qualsiasi
 
 Basta servire la cartella `dist/` così com'è (per Netlify: build command `npm run build`, publish directory `dist`).
+
+## Giocare online con gli amici
+
+Il gioco usa PeerJS per collegare i browser tra loro (WebRTC). La segnalazione, cioè il modo in cui due browser si
+trovano, passa dal server pubblico gratuito di PeerJS: non serve configurare nulla. Basta che il gioco sia online
+(GitHub Pages va benissimo) e che tutti aprano lo stesso indirizzo.
+
+Per usare un tuo server PeerJS (`npx peerjs --port 9000`), definisci prima che il gioco si carichi:
+
+```html
+<script>globalThis.RUNEWAKE_PEER = { host: "tuo-server", port: 443, path: "/", secure: true };</script>
+```
+
+Su alcune reti aziendali o con NAT molto restrittivi WebRTC non riesce a collegarsi senza un server TURN: in quel caso
+il codice della stanza viene trovato ma la connessione non parte.

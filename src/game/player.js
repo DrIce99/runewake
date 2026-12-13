@@ -27,7 +27,8 @@ import * as P from "./poses.js";
 // the sprint (dodge held): twice the old 168 px/s, so crossing the big dungeon floors stays a rush, not a walk
 const SPRINT_SPEED = 336, SPRINT_STRIDE = 1.75;
 import { drawBody, drawGhost, SKINS, WREN, Chain } from "./body.js";
-import { FXPAL } from "./world.js";
+import { FXPAL, actorFromPose } from "./world.js";
+import * as healFx from "../../vendor/pixelfx/fx/holy/heal.js";
 import { C, R, RAMPS } from "../palette.js";
 import { sfx } from "../engine/audio.js";
 import { W, H } from "../engine/renderer.js";
@@ -668,7 +669,18 @@ export class Player {
     this.play([[0, P.HURT, "snap"], [0.3, P.DOWN]], 0, 0);
     w.slowmo(0.3, 1.2);
     w.impact(this.x, this.y - 20, 0.2, C.hexm);
-    setTimeout(() => w.game.playerDied(), 1500);
+    setTimeout(() => { if (w.game.world === w && !w.game.coop?.downed()) w.game.playerDied(); }, 1500);
+  }
+  /** Back on her feet (co-op: a friend was still standing). */
+  revive(w, x, y) {
+    const m = w.level.move(x, y, 0, 0);
+    this.x = m.x; this.y = m.y;
+    this.state = "move"; this.alive = true;
+    this.hp = Math.round(this.maxHp * 0.5);
+    this.hurtIframes = 2;
+    this.play([[0, P.IDLE]], 0, 0);
+    w.snapCamera?.();
+    w.spawnFx(healFx, { x: this.x, y: this.y, actor: actorFromPose(this.finalPose(), this.skin) }, this.y + 2, { follow: () => [this.x, this.y], dy: 2 });
   }
   heal(n, w) {
     this.hp = Math.min(this.maxHp, this.hp + n);
@@ -702,6 +714,7 @@ export class Player {
   draw(rd, w) {
     for (const g of this.ghosts) if (g.age >= 0) drawGhost(rd, g.q, g.x, g.y, g.c, 0.55 * (1 - g.age / 0.28));
     const q = this.finalPose();
+    this.lastFinal = q; // what the party sees of her
     this.lastPose = this.currentPose();
     const blink = this.hurtIframes > 0 && Math.floor(this.hurtIframes * 20) % 2 === 0;
     const behind = Math.sin(this.face) > -0.3;
