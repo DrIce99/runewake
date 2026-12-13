@@ -2,6 +2,10 @@
 // impact frames, numbers). Scenes plug their own rules in through hooks.
 import { createFx, posed } from "../../vendor/pixelfx/core/index.js";
 import { T } from "../engine/level.js";
+import { setViewYaw } from "./body.js";
+const VIEW_YAW_SIGN = 1; // the rig turns the same way as the world angles
+/** Third person: how far behind Wren the camera sits, and how high above her ground. */
+const CAM_DIST = 200, CAM_UP = 44;
 import { W, H, bayer } from "../engine/renderer.js";
 import { C, R, RAMPS } from "../palette.js";
 import { sfx } from "../engine/audio.js";
@@ -197,9 +201,53 @@ export class World {
     this.updateCamera(rdt);
   }
 
+  /**
+   * Third person: the camera sits behind Wren, a little above, looking where she goes. The mouse turns it (with the
+   * pointer captured); when she runs it swings round behind her on its own, and with a lock-on it frames the foe.
+   * A wall between her and the camera pulls it in, so she is never hidden.
+   */
+  updateCamera3(dt) {
+    const p = this.player, L = this.level, inp = this.game.input, c3 = (this.cam3 ??= { yaw: -Math.PI / 2, x: p.x, y: p.y + 100, z: 60 });
+    const look = inp.takeLook?.() ?? 0;
+    c3.yaw += look * 0.0035 * (this.game.settings.sens ?? 1);
+    const [ax, ay] = inp.axis();
+    const turn = (target, k) => { let d = target - c3.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); c3.yaw += d * Math.min(1, k * dt); };
+    if (p.lock?.alive) turn(Math.atan2(p.lock.y - p.y, p.lock.x - p.x), 3.2);
+    else if ((ax || ay) && !look) {
+      // swing behind her, gently, unless she is walking towards the camera
+      const mv = Math.atan2(ay, ax); let d = mv - c3.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+      if (Math.abs(d) < 2.2) turn(mv, inp.pointerLocked ? 0.6 : 1.4);
+    }
+    const fx = Math.cos(c3.yaw), fy = Math.sin(c3.yaw), g = this.zAt(p.x, p.y);
+    // pull in when something tall stands between her and the camera
+    let want = CAM_DIST;
+    // (a strip a little wider than the line of sight, so a corner can't fill half the screen)
+    const blocked = (x, y) => {
+      const tx = Math.floor(x / T), ty = Math.floor(y / T);
+      const top = L.solid(tx, ty) ? L.lvl(tx, ty) * 8 + Math.max(10, L.height(tx, ty)) : this.zAt(x, y);
+      return L.kind(tx, ty) === 0 || top > g + CAM_UP - 8;
+    };
+    for (let d = 8; d <= CAM_DIST; d += 4) {
+      const x = p.x - fx * d, y = p.y - fy * d, side = Math.min(14, d * 0.12);
+      if (blocked(x, y) || blocked(x - fy * side, y + fx * side) || blocked(x + fy * side, y - fx * side)) { want = Math.max(24, d - 10); break; }
+    }
+    // the camera sits exactly behind her on the yaw (she stays centred while it turns); only the distance (a wall
+    // pulling it in) and the height ease
+    const s = 1 - Math.pow(0.0004, dt);
+    c3.dist = want < (c3.dist ?? CAM_DIST) ? want : (c3.dist ?? CAM_DIST) + (want - (c3.dist ?? CAM_DIST)) * s;
+    c3.h = (c3.h ?? g) + (g - (c3.h ?? g)) * s;
+    c3.x = p.x - fx * c3.dist; c3.y = p.y - fy * c3.dist;
+    c3.z = c3.h + CAM_UP * (0.6 + 0.4 * c3.dist / CAM_DIST);
+    // the 3/4 frame (actors only) is centred ahead of her, where the camera looks
+    this.cam.x = p.x + fx * 120 - W / 2; this.cam.y = p.y + fy * 120 - H / 2;
+    this.cam.shake = Math.max(0, this.cam.shake - dt * 30); this.cam.kx = this.cam.ky = 0;
+    inp.rot = c3.yaw;
+  }
   updateCamera(dt) {
     const p = this.player, cam = this.cam, L = this.level, inp = this.game.input;
     if (!p) return;
+    if (this.game.rd.third) return this.updateCamera3(dt);
+    inp.rot = null;
     let lookX, lookY;
     if (this.game.settings.aim === "mouse") { lookX = (inp.mx - W / 2) * 0.12; lookY = (inp.my - H / 2) * 0.12; }
     else if (p.lock) { lookX = (p.lock.x - p.x) * 0.3; lookY = (p.lock.y - p.y) * 0.3; }
@@ -218,6 +266,7 @@ export class World {
   }
   snapCamera() {
     const p = this.player, L = this.level;
+    if (this.cam3 && p) { const fx = Math.cos(this.cam3.yaw), fy = Math.sin(this.cam3.yaw), g = this.zAt(p.x, p.y); Object.assign(this.cam3, { x: p.x - fx * CAM_DIST, y: p.y - fy * CAM_DIST, z: g + CAM_UP, h: g, dist: CAM_DIST }); }
     this.cam.x = Math.max(0, Math.min(L.pw - W, p.x - W / 2));
     this.cam.y = Math.max(-40, Math.min(L.ph - H, p.y - this.zAt(p.x, p.y) - 20 - H / 2));
     if (L.pw <= W) this.cam.x = (L.pw - W) / 2;
@@ -282,9 +331,19 @@ export class World {
     const cam = this.cam, sh = cam.shake;
     const cx = cam.x + cam.kx + (sh ? (Math.random() - 0.5) * sh : 0), cy = cam.y + cam.ky + (sh ? (Math.random() - 0.5) * sh : 0);
     rd.begin(cx, cy);
-    const L = this.level;
-    rd.blitWorld(L.floor, L.pw, L.ph, "color");
-    rd.blitWorld(L.lightBuf, L.pw, L.ph, "light");
+    const L = this.level, third = !!rd.third;
+    // third person: only what stands in the world is drawn here (tagged per item); the level is View3D's job
+    if (third) {
+      const p0 = this.player ?? { x: this.level.pw / 2, y: this.level.ph / 2 };
+      this.cam3 ??= { yaw: -Math.PI / 2, x: p0.x, y: p0.y + CAM_DIST, z: this.zAt(p0.x, p0.y) + CAM_UP };
+      rd.third.world = this; rd.third.cam = this.cam3;
+    }
+    else {
+      rd.blitWorld(L.floor, L.pw, L.ph, "color");
+      rd.blitWorld(L.lightBuf, L.pw, L.ph, "light");
+    }
+    const tag = (it) => { if (third) rd.item(it); };
+    setViewYaw(third ? -(this.cam3.yaw + Math.PI / 2) * VIEW_YAW_SIGN : 0);
     // everything that stands on the ground is drawn lifted by the ground's height, and depth-tested:
     // depth = ground y + height, so walls, terraces, bodies and spells hide each other pixel by pixel
     const f = rd.frame;
@@ -296,16 +355,16 @@ export class World {
 
     const items = [];
     const x0 = rd.ox - 40, x1 = rd.ox + W + 40, y0 = rd.oy - 20, y1 = rd.oy + H + 120;
-    for (const s of L.strips) if (s.sortY > y0 && s.y < rd.oy + H && s.x < x1 && s.x + s.w > x0) items.push({ y: s.sortY, strip: true, d: () => rd.blitSprite(s) });
-    for (const p of this.props) if (p.y > y0 && p.y < y1) items.push({ y: p.y, z: p.z ?? this.zAt(p.x, p.y - 1), d: () => p.draw(rd, this) });
-    for (const p of this.pickups) items.push({ y: p.y, z: p.h, d: () => p.draw(rd, this) });
-    for (const e of this.enemies) items.push({ y: e.y, z: e.h, d: () => e.draw(rd, this) });
-    for (const p of this.projectiles) items.push({ y: p.y, z: p.z, d: () => p.draw(rd, this) });
-    if (this.player) items.push({ y: this.player.y, z: this.player.h, d: () => this.player.draw(rd, this) });
-    for (const g of this.remotes ?? []) if (g.seen) { items.push({ y: g.y, z: g.h, d: () => g.draw(rd, this) }); items.push({ y: g.y - 0.5, z: g.h, d: () => rd.shadow(g.x, g.y, 6, 2, 0.35) }); }
+    if (!third) for (const s of L.strips) if (s.sortY > y0 && s.y < rd.oy + H && s.x < x1 && s.x + s.w > x0) items.push({ y: s.sortY, strip: true, d: () => rd.blitSprite(s) });
+    for (const p of this.props) if (p.y > y0 && p.y < y1) items.push({ x: p.x, y: p.y, z: p.z ?? this.zAt(p.x, p.y - 1), d: () => p.draw(rd, this) });
+    for (const p of this.pickups) items.push({ x: p.x, y: p.y, z: p.h, d: () => p.draw(rd, this) });
+    for (const e of this.enemies) items.push({ x: e.x, y: e.y, z: e.h, d: () => e.draw(rd, this) });
+    for (const p of this.projectiles) items.push({ x: p.x, y: p.y, z: p.z, d: () => p.draw(rd, this) });
+    if (this.player) items.push({ x: this.player.x, y: this.player.y, z: this.player.h, d: () => this.player.draw(rd, this) });
+    for (const g of this.remotes ?? []) if (g.seen) { items.push({ x: g.x, y: g.y, z: g.h, d: () => g.draw(rd, this) }); if (!third) items.push({ y: g.y - 0.5, z: g.h, d: () => rd.shadow(g.x, g.y, 6, 2, 0.35) }); }
     // dynamic shadows: everyone near a lamp throws a long shadow away from it. Sorted just before its owner, so it
     // lands on whatever ground (or terrace) is under them and anything further south still covers it
-    const shadowOf = (o, z, wd, sc) => items.push({ y: o.y - 0.5, z, d: () => this.castShadows(rd, o.x, o.y, wd, sc) });
+    const shadowOf = (o, z, wd, sc) => { if (!third) items.push({ y: o.y - 0.5, z, d: () => this.castShadows(rd, o.x, o.y, wd, sc) }); };
     for (const e of this.enemies) if (e.alive && !e.spawning) shadowOf(e, e.h, e.T.boss ? 9 : 6, e.T.boss ? 1.5 : 1);
     for (const pr of this.props) if (pr.caster && pr.y > y0 && pr.y < y1) shadowOf(pr, pr.z ?? this.zAt(pr.x, pr.y - 1), 6, 1);
     if (this.player?.alive) shadowOf(this.player, this.player.h, 6, 1);
@@ -315,24 +374,28 @@ export class World {
     for (const it of items) {
       if (it.strip) { it.d(); continue; }
       const z = Math.round(it.z || 0);
+      tag({ x: it.x, y: it.y, z });
       rd.anchor(it.y, z);
       z ? lift(z, it.d) : it.d();
     }
     rd.top();
-    this.player?.drawXray?.(rd, this);
+    if (!third) this.player?.drawXray?.(rd, this);
 
     const p = rd.p;
     p.reset(); p.place(0, 0);
     rd.top();
-    for (const e of this.enemies) lift(e.h, () => { p.reset(); p.place(0, 0); e.drawOverhead?.(rd, this); });
-    for (const g of this.remotes ?? []) g.drawTag(rd);
+    for (const e of this.enemies) { tag({ x: e.x, y: e.y, over: true }); lift(e.h, () => { p.reset(); p.place(0, 0); e.drawOverhead?.(rd, this); }); }
+    for (const g of this.remotes ?? []) { tag({ x: g.x, y: g.y, over: true }); g.drawTag(rd); }
     p.reset(); p.place(0, 0);
     for (const n of this.numbers) {
+      tag({ x: n.x, y: n.y + 40, over: true });
       const crit = n.kind === "crit", a = n.t > 0.6 ? 1 - (n.t - 0.6) / 0.3 : 1;
       const col = n.kind === "hurt" ? C.hexm : crit ? C.sigillo : n.kind === "xp" || n.kind === "heal" ? R.aether[5] : n.kind === "daze" ? R.seal[5] : C.osso;
       const scale = crit && n.t < 0.12 ? 2 : 1;
       p.text(String(n.v), Math.round(n.x), Math.round(n.y), col, { font: n.kind === "xp" ? "mini" : "big", align: "center", outline: C.notte, scale, a });
     }
+    tag({ over: true, y: (this.player?.y ?? 0) });
+    setViewYaw(0);
     this.scene.drawOverlay?.(rd, this);
     rd.lightGrid = this.lightFrame(rd);
   }

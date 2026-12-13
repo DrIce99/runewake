@@ -2,6 +2,7 @@
 import { createFrame, clearFrame, painterFor, composite } from "../../vendor/pixelfx/core/index.js";
 import { C } from "../palette.js";
 import { applyLight } from "./lighting.js";
+import { View3D } from "./view3d.js";
 
 // The view size is live: it follows the window (see Game.fit), around 480x270 at a whole pixel scale.
 export let W = 480, H = 270;
@@ -20,6 +21,7 @@ export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d", { alpha: false });
+    this.persp = null; // { t, u, D, os, vw, vh } when the perspective camera is on (see setPerspective)
     this.alloc();
     views.add(this);
     this.p = null;
@@ -28,15 +30,38 @@ export class Renderer {
     this.wipe = 0; // 0 clear .. 1 covered
     this.tint = 0; // red hurt flash
   }
+  /**
+   * Third-person camera on (vw x vh output) or off. The frame the world draws into becomes a square around Wren
+   * (actors only, tagged by item); View3D turns it and the level into the view. Returns the frame size.
+   */
+  setThird(on, vw, vh) {
+    if (!on) { this.third = null; return null; }
+    this.third ??= { view: new View3D() };
+    Object.assign(this.third, { vw, vh });
+    this.persp = null;
+    return [704, 640];
+  }
   alloc() {
-    this.canvas.width = W;
-    this.canvas.height = H;
-    this.img = this.ctx.createImageData(W, H);
+    const P = this.persp, TP = this.third;
     this.frame = createFrame(W, H);
     // depth buffer: per pixel, how near the camera the surface is. In this 3/4 view nearness is
     // ground y + height above the ground, so a wall's top, a head and a terrace all compare on one scale.
     this.frame.depth = new Float32Array(W * H);
     this.frame.depthBase = 1e6; // float32 keeps integers exact up to 16M: no rounding between outline and glyph
+    this.src32 = this.dst32 = null;
+    if (TP) {
+      this.canvas.width = TP.vw; this.canvas.height = TP.vh;
+      this.img = new ImageData(W, H);
+      this.outImg = this.ctx.createImageData(TP.vw, TP.vh);
+      this.zOut = new Float32Array(TP.vw * TP.vh);
+      this.frame.ids = new Uint16Array(W * H); this.frame.flat = new Uint8Array(W * H); this.frame.curId = 0;
+      this.src32 = new Uint32Array(this.img.data.buffer); this.dst32 = new Uint32Array(this.outImg.data.buffer);
+      return;
+    }
+    this.canvas.width = P ? P.vw * P.os : W;
+    this.canvas.height = P ? P.vh * P.os : H;
+    this.img = P ? new ImageData(W, H) : this.ctx.createImageData(W, H);
+    if (P) { this.outImg = this.ctx.createImageData(this.canvas.width, this.canvas.height); this.zOut = new Float32Array(this.canvas.width * this.canvas.height); }
   }
   begin(camX, camY) {
     const f = this.frame;
@@ -46,6 +71,7 @@ export class Renderer {
     f.depth.fill(-1e9);
     f.depthBase = 1e6;
     f.depthFlat = false;
+    if (f.ids) { f.ids.fill(0); f.curId = 0; this.items3d = [null]; }
     this.p = painterFor(f);
     this.p.place(0, 0);
     return this.p;
@@ -116,6 +142,7 @@ export class Renderer {
     if (d < f.depth[i]) return;
     f.depth[i] = d;
     f.color[i] = c;
+    if (f.ids) { f.ids[i] = f.curId; f.flat[i] = f.depthFlat ? 1 : 0; }
   }
   /** The depth already stored under a world pixel. */
   depthAt(x, y) {
@@ -126,8 +153,9 @@ export class Renderer {
     x = Math.floor(x); y = Math.floor(y);
     const sx = x - this.frame.ox, sy = y - this.frame.oy;
     if (sx < 0 || sy < 0 || sx >= W || sy >= H) return;
-    const i = sy * W + sx;
-    this.frame.light[i] = addLight(this.frame.light[i], c, k);
+    const i = sy * W + sx, f = this.frame;
+    if (f.ids && !f.color[i] && !f.light[i]) { f.ids[i] = f.curId; f.flat[i] = f.depthFlat ? 1 : 0; }
+    f.light[i] = addLight(f.light[i], c, k);
   }
   /** Darken what is already drawn (shadows): a dithered ink pass. With `light`, the lamplight there is blocked too. */
   shade(x, y, k, light = 0) {
@@ -158,18 +186,117 @@ export class Renderer {
     this.impact = { t: 0, dur, x, y, angles, color };
   }
 
+  /** Third person: tag what is drawn next as one item standing at (x, y) on ground height z. */
+  item(it) { const f = this.frame; if (!f.ids) return; this.items3d.push(it); f.curId = this.items3d.length - 1; }
   present(dt) {
-    const f = this.frame, out = this.img.data;
+    const f = this.frame, out = this.img.data, grid = this.lightGrid;
     // real lighting first (it multiplies the drawn colours), then the emissive light adds on top
     if (this.lightGrid && this.lighting !== false) applyLight(f, this.lightGrid, W, H, bayer);
     this.lightGrid = null;
+    if (this.third) {
+      composite(f, out, 0, 1);
+      const TP = this.third;
+      this.lightGrid = this.lighting !== false ? grid : null;
+      TP.view.render(this, TP.world, TP.cam, this.dst32, this.zOut, TP.vw, TP.vh);
+      this.lightGrid = null;
+      this.post3d(dt);
+      this.ctx.putImageData(this.outImg, 0, 0);
+      return;
+    }
     composite(f, out, C.notte, 1);
     if (this.impact) this.postImpact(out, dt);
     if (this.aberr > 0.05) this.postAberr(out);
     if (this.tint > 0.01) this.postTint(out);
     if (this.wipe > 0) this.postWipe(out);
-    this.ctx.putImageData(this.img, 0, 0);
+    if (this.persp) { this.warp(); this.ctx.putImageData(this.outImg, 0, 0); }
+    else this.ctx.putImageData(this.img, 0, 0);
   }
+
+  /** Screen effects on the third-person view (impact flash, red tint, wipe), simplified. */
+  post3d(dt) {
+    const TP = this.third, out = this.outImg.data, n = TP.vw * TP.vh;
+    if (this.impact) {
+      const im = this.impact; im.t += dt;
+      if (im.t >= im.dur) this.impact = null;
+      else {
+        const invert = im.t / im.dur > 0.5, lr = im.color & 255, lg = (im.color >>> 8) & 255, lb = (im.color >>> 16) & 255, ink = C.notte;
+        for (let i = 0; i < n; i++) {
+          const j = i * 4, l = out[j] * 0.3 + out[j + 1] * 0.55 + out[j + 2] * 0.15;
+          let bright = l > 70; if (invert) bright = !bright;
+          if (bright) { out[j] = lr; out[j + 1] = lg; out[j + 2] = lb; } else { out[j] = ink & 255; out[j + 1] = (ink >>> 8) & 255; out[j + 2] = (ink >>> 16) & 255; }
+        }
+      }
+    }
+    if (this.tint > 0.01) for (let i = 0; i < n; i++) { const j = i * 4; out[j] = Math.min(255, out[j] + this.tint * 90); }
+    if (this.wipe > 0) for (let i = 0; i < n; i++) { const j = i * 4, k = 1 - this.wipe; out[j] *= k; out[j + 1] *= k; out[j + 2] *= k; }
+  }
+
+  // ------------------------------------------------------------------ the perspective camera
+  /**
+   * Turn the perspective camera on (t > 0) or off. vw x vh is the view in game pixels; the frame we draw into is
+   * larger (it has to cover the corners the tilt reveals), and the canvas is the view at os times its size so the
+   * warped pixel art stays crisp. Call setView afterwards (the frame size comes from the margins this returns).
+   */
+  setPerspective(t, vw, vh, os = 2) {
+    if (!t) { this.persp = null; return [vw, vh]; }
+    const D = 420, u = t * 0.6;
+    // how far the tilted view reaches beyond the flat one: the top edge sees farther (smaller), and wider
+    const v = -vh / 2, dd = (-v * D) / (D + v * t), sTop = D / (D + dd * t);
+    const mx = Math.ceil((vw / 2) * (1 / sTop - 1)) + 12, my = Math.ceil(dd - vh / 2) + 16;
+    this.persp = { t, u, D, os, vw, vh };
+    return [vw + 2 * mx, vh + 2 * my];
+  }
+  /** Where a ground point (z = 0) under a canvas pixel is, in frame pixels: the inverse of the warp (for the mouse). */
+  unproject(X, Y) {
+    const P = this.persp;
+    if (!P) return [X, Y];
+    const cw = this.canvas.width, ch = this.canvas.height;
+    const v = (Y - ch / 2) / P.os, dd = (-v * P.D) / (P.D + v * P.t), s = P.D / (P.D + dd * P.t);
+    return [W / 2 + (X - cw / 2) / P.os / s, H / 2 - dd];
+  }
+  /**
+   * The warp: every pixel of the flat (oblique) frame goes where a tilted camera would see it. From the depth buffer
+   * (depth = ground y + height) and the pixel's row we get where it stands on the ground and how high it is; farther
+   * north means smaller and closer to the horizon, higher means nearer the camera (tall things lean out and slide
+   * against the ground as the camera moves: the parallax). Each pixel is splatted as a small rectangle; the nearest
+   * one wins (a second depth test in the canvas), so tall walls cover what is behind them.
+   */
+  warp() {
+    const P = this.persp, f = this.frame, dep = f.depth, Z = this.zOut;
+    const src = (this.src32 ??= new Uint32Array(this.img.data.buffer)).length === W * H ? this.src32 : (this.src32 = new Uint32Array(this.img.data.buffer));
+    const dst = this.dst32?.length === Z.length ? this.dst32 : (this.dst32 = new Uint32Array(this.outImg.data.buffer));
+    const cw = this.canvas.width, ch = this.canvas.height, os = P.os, t = P.t, u = P.u, D = P.D;
+    const hw = W / 2, hh = H / 2, ocx = cw / 2, ocy = ch / 2, oy = f.oy;
+    Z.fill(-Infinity);
+    dst.fill(C.notte | 0xff000000);
+    for (let sy = 0; sy < H; sy++) {
+      // the ground of this row: one scale for every flat pixel on it
+      const dd0 = hh - sy, s0 = Math.min(3, Math.max(0.35, D / (D + dd0 * t))), ps0 = s0 * os, Y0 = ocy - dd0 * ps0;
+      for (let sx = 0; sx < W; sx++) {
+        const i = sy * W + sx, d = dep[i];
+        // height of this pixel above the ground it stands on (overlays and empty sky lie on the ground)
+        const z = d > -1e8 && d < 5e5 ? (d - sy - oy) * 0.5 : 0;
+        let ps, X, Y;
+        if (z < 0.5) { ps = ps0; X = ocx + (sx - hw) * ps0; Y = Y0; }
+        else {
+          const dd = dd0 - z; // how far north of the view's centre it stands
+          let s = D / (D + dd * t - z * u);
+          if (!(s > 0.35)) s = 0.35; else if (s > 3) s = 3;
+          ps = s * os; X = ocx + (sx - hw) * ps; Y = ocy + (-dd - z) * ps;
+        }
+        let x0 = X | 0, y0 = Y | 0, x1 = Math.ceil(X + ps), y1 = Math.ceil(Y + ps);
+        if (x1 <= 0 || y1 <= 0 || x0 >= cw || y0 >= ch) continue;
+        if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > cw) x1 = cw; if (y1 > ch) y1 = ch;
+        const key = d >= 5e5 ? 1e9 : d, c = src[i];
+        for (let yy = y0; yy < y1; yy++) {
+          for (let k = yy * cw + x0, e = yy * cw + x1; k < e; k++) {
+            if (key >= Z[k]) { Z[k] = key; dst[k] = c; }
+          }
+        }
+      }
+    }
+  }
+
 
   postImpact(out, dt) {
     const im = this.impact;

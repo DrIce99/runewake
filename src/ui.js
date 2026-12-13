@@ -452,6 +452,7 @@ export class UI {
     if (is("map")) return toggle("map", () => this.map());
     if (is("grimoire")) return toggle("grimoire", () => this.grimoire());
     if (is("stats")) return toggle("stats", () => this.stats());
+    if (is("camera")) { if (!this.menuOpen) this.game.cyclePersp(); return; }
     if (is("gear")) return toggle("forge", () => { this.menuKind = "play"; this.forge(false, null); });
     if (is("settings")) return toggle("settings", () => { this.menuKind = "play"; this.settings(() => this.closeMenu()); });
     if (is("archive")) return toggle("archive", () => this.archive(null));
@@ -530,12 +531,14 @@ export class UI {
         <h4>Gioco</h4>
         <label class="range">Volume<input type="range" data-set="volume" min="0" max="1" step="0.05" value="${st.volume}"><output>${pct(st.volume)}</output></label>
         <label class="range">Scossoni dello schermo<input type="range" data-set="shake" min="0" max="1.5" step="0.1" value="${st.shake}"><output>${pct(st.shake)}</output></label>
+        <label class="range">Sensibilità della camera<input type="range" data-set="sens" min="0.2" max="3" step="0.1" value="${st.sens}"><output>${pct(st.sens)}</output></label>
         <div class="seg">
           <button class="opt" data-flag="numbers" aria-pressed="${st.numbers}">Numeri del danno</button>
           <button class="opt" data-flag="autoPause" aria-pressed="${st.autoPause}">Pausa se cambi finestra</button>
           <button class="opt" data-flag="shadows" aria-pressed="${st.shadows}">Ombre dinamiche</button>
           <button class="opt" data-flag="lighting" aria-pressed="${st.lighting}">Luci realistiche</button>
           <button class="opt" data-flag="fitView" aria-pressed="${st.fitView}">Adatta la vista allo schermo</button>
+          <button class="opt" data-a="persp" aria-pressed="${st.camera === "third" || st.persp > 0}">Camera: ${st.camera === "third" ? "terza persona" : `dall'alto, prospettiva ${["spenta", "leggera", "media", "forte"][st.persp]}`} ${this.kbd("camera")}</button>
         </div>
       </section>
       <section>
@@ -553,6 +556,7 @@ export class UI {
         r.onchange = () => { this.game.saveSettings(); sfx("confirm"); if (r.dataset.set === "shake") this.game.world?.shake(4); };
       });
       m.querySelectorAll("[data-flag]").forEach((b) => (b.onclick = () => { st[b.dataset.flag] = !st[b.dataset.flag]; b.setAttribute("aria-pressed", st[b.dataset.flag]); this.game.saveSettings(); sfx("confirm"); }));
+      m.querySelector("[data-a=persp]")?.addEventListener("click", () => { this.game.cyclePersp(); sfx("confirm"); again(); });
       m.querySelector("[data-a=reset]").onclick = () => { st.bindings = structuredClone(DEFAULT_BINDINGS); this.game.saveSettings(); sfx("confirm"); again(); };
       m.querySelector("[data-a=back]").onclick = () => { sfx("ui"); back(); };
       m.querySelector("[data-a=editor]").onclick = () => { sfx("ui"); window.open("skin-editor.html", "_blank"); };

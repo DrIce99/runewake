@@ -25,6 +25,9 @@ const fresh = () => ({ fragments: [], shards: 0, bestWave: 0, deepest: 0, starte
   level: 1, xp: 0, loadout: structuredClone(DEFAULT_LOADOUT), owned: ["lancia", "rintocco"],
   weapons: { spada: newWeapon("spada") }, equip: { main: "spada", alt: null }, found: {}, spells: { known: [], slots: [null, null, null, null] }, materials: { owned: [], equip: [null, null, null, null] } });
 
+/** Tilt of the perspective camera by setting: off, light, medium, strong. */
+const PERSP = [0, 0.3, 0.5, 0.75];
+
 class Game {
   constructor() {
     this.canvas = document.getElementById("screen");
@@ -176,7 +179,7 @@ class Game {
     w.spawnFx(levelUpFx, { x: p.x, y: p.y, palette: RAMPS.aether, actor: actorFromPose(p.finalPose(), p.skin), seed: L }, p.y + 2, { follow: () => [p.x, p.y], dy: 2, real: true });
   }
   loadSettings() {
-    const def = { aim: "mouse", bindings: structuredClone(DEFAULT_BINDINGS), volume: 0.8, shake: 1, numbers: true, autoPause: true, shadows: true, lighting: true, fitView: true };
+    const def = { aim: "mouse", bindings: structuredClone(DEFAULT_BINDINGS), volume: 0.8, shake: 1, numbers: true, autoPause: true, shadows: true, lighting: true, fitView: true, sens: 1 };
     const num = (v, d, lo, hi) => (Number.isFinite(Number(v)) && v !== null && v !== "" ? Math.max(lo, Math.min(hi, Number(v))) : d);
     let st = def;
     try {
@@ -187,9 +190,11 @@ class Game {
         if (!s.bindings?.[a]) bindings[a] = codes.map((c) => (c && Object.entries(s.bindings ?? {}).some(([b, cs]) => b !== a && cs?.includes(c)) ? null : c));
       st = {
         aim: s.aim === "move" ? "move" : "mouse", bindings,
-        volume: num(s.volume, def.volume, 0, 1), shake: num(s.shake, def.shake, 0, 1.5),
+        volume: num(s.volume, def.volume, 0, 1), shake: num(s.shake, def.shake, 0, 1.5), sens: num(s.sens, def.sens, 0.2, 3),
         numbers: s.numbers !== false, autoPause: s.autoPause !== false, shadows: s.shadows !== false, lighting: s.lighting !== false, fitView: s.fitView !== false,
         nick: typeof s.nick === "string" ? s.nick.slice(0, 12) : "",
+        persp: Number.isInteger(s.persp) ? Math.max(0, Math.min(3, s.persp)) : 2,
+        camera: s.camera === "top" ? "top" : "third",
       };
     } catch {}
     setVolume(st.volume);
@@ -235,17 +240,37 @@ class Game {
    * then the view grows or shrinks to cover the window at that scale (more or less world on the sides).
    * Very wide or tall windows are clamped and letterboxed. Settings > Video can force the fixed 16:9 view.
    */
+  /** V: off, light, medium, strong perspective. */
+  /** V: third person, then the view from above (flat, light, medium, strong perspective), then third person again. */
+  cyclePersp() {
+    const st = this.settings;
+    if (st.camera === "third") { st.camera = "top"; st.persp = 0; }
+    else if (st.persp < PERSP.length - 1) st.persp++;
+    else st.camera = "third";
+    this.saveSettings();
+    this.ui.callout(st.camera === "third" ? "Terza persona" : `Dall'alto, prospettiva ${["spenta", "leggera", "media", "forte"][st.persp]}`, "etere");
+  }
   fit() {
     const iw = innerWidth, ih = innerHeight, fixed = this.settings?.fitView === false;
     const s = Math.max(1, Math.round(Math.min(iw / 480, ih / 270)));
     let vw = fixed ? 480 : Math.floor(iw / s), vh = fixed ? 270 : Math.floor(ih / s);
     vw = Math.max(400, Math.min(640, vw)) & ~1; vh = Math.max(226, Math.min(360, vh)) & ~1;
-    setView(vw, vh);
+    // the perspective camera draws a larger frame (the tilt shows more at the top) and warps it into the view
+    const third = (this.settings?.camera ?? "third") === "third";
+    const t = third ? 0 : PERSP[this.settings?.persp ?? 2] ?? 0;
+    let [fw, fh] = this.rd.setPerspective(t, vw, vh, 2);
+    const tf = this.rd.setThird(third, vw, vh);
+    if (tf) [fw, fh] = tf;
+    setView(fw & ~1, fh & ~1);
+    this.rd.alloc();
+    this.input.project = t ? (x, y) => this.rd.unproject(x, y) : null;
+    this.input.wantLock = third;
+    if (!third) { this.input.rot = null; if (document.pointerLockElement) document.exitPointerLock(); }
     // whole pixels whenever the window allows it; a fractional scale only on tiny windows
     const px = Math.min(s, iw / vw, ih / vh);
     const stage = document.getElementById("stage");
-    stage.style.width = W * px + "px";
-    stage.style.height = H * px + "px";
+    stage.style.width = vw * px + "px";
+    stage.style.height = vh * px + "px";
     stage.style.setProperty("--u", px + "px");
     if (this.world) this.world.snapCamera?.();
   }

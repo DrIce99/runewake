@@ -122,7 +122,8 @@ export function well(x, y) {
   return {
     x, y, solid: true, r: 20,
     draw(rd, w) {
-      const rx = 22, ry = 10, pulse = 0.5 + Math.sin(w.time * 2.2) * 0.25;
+      const rx = 22, ry = 10, pulse = 0.5 + Math.sin(w.time * 2.2) * 0.25, fr = rd.frame, db = fr.depthBase;
+      if (rd.third) rd.flat(16); // third person: the mouth of the well lies on the ground (8 px up), it doesn't stand
       // rim back half, inner glow, rim front half
       for (let j = -ry - 4; j <= ry; j++)
         for (let i = -rx; i <= rx; i++) {
@@ -140,6 +141,7 @@ export function well(x, y) {
         const yy = Math.round(Math.sqrt(Math.max(0, 1 - (i * i) / (rx * rx))) * ry);
         rd.put(x + i, y - 8 + yy + j, j === 0 ? S[9] : j > 5 ? S[4] : (i + 40) % 8 === 0 ? S[5] : S[7]);
       }
+      if (rd.third) { fr.depthFlat = false; fr.depthBase = db; }
       // motes rising out of it
       for (let k = 0; k < 6; k++) {
         const ph = (w.time * 0.6 + k / 6) % 1, mx = x + Math.sin(k * 7.1 + w.time) * 10, my = y - 10 - ph * 50;

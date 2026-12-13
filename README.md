@@ -97,6 +97,13 @@ L'arma non fa parte della skin: le armi diventeranno oggetti con un moveset prop
 - **Statistiche** (C): i numeri di Wren e, per ogni arma, il danno base di ogni colpo di ogni mossa (e quanto fa adesso).
   Ogni livello dà un **punto abilità** da spendere su vita, rigenerazione, attacco, critico, danno critico, stordimento,
   etere o stance; a casa si possono ridistribuire gratis.
+- **Terza persona** (predefinita, stile ZZZ): la camera sta alle spalle di Wren. Clicca sul gioco per catturare il
+  mouse e girare la camera (Esc lo libera); correndo, la camera si rimette da sola dietro di lei; con un nemico
+  agganciato lo tiene inquadrato. WASD si muove rispetto alla camera; la mira è automatica sul nemico agganciato o più
+  vicino davanti a te.
+- **Vista dall'alto** (V passa dalla terza persona alla vista dall'alto e tra i suoi livelli di prospettiva):
+  il mondo visto da una camera inclinata, stile HD-2D. Lontano è più piccolo, alto è più vicino: i palazzi si inclinano e scorrono in parallasse mentre ti muovi.
+  Se il PC fatica, abbassala o spegnila.
 - **Vista**: la finestra si adatta allo schermo (scala intera dei pixel, la vista si allarga o si stringe attorno a 480x270).
   In Impostazioni si può tornare alla vista fissa 16:9 e spegnere le luci realistiche.
 - **Pozzo, stanze speciali** (alla Soul Knight), segnate a colori sulla mappa:

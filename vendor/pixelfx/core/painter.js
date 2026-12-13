@@ -54,6 +54,7 @@ export class Painter {
     // drawn surface is; the caller sets frame.depthBase so that depth = depthBase - sy (ground y + height).
     if (D) { const d = this.frame.depthFlat ? sy + this.frame.depthZ : this.frame.depthBase - sy; if (d < D[i]) return; D[i] = d; }
     this.C[i] = c;
+    if (this.frame.ids) { this.frame.ids[i] = this.frame.curId; this.frame.flat[i] = this.frame.depthFlat ? 1 : 0; } // Runewake patch: who drew it (third-person billboards)
   }
   add(sx, sy, c, k = 1) {
     k *= this.fade * this.lightK;
@@ -61,6 +62,7 @@ export class Painter {
     const x = sx - this.ox, y = sy - this.oy;
     if (x < 0 || y < 0 || x >= this.w || y >= this.h) return;
     const i = y * this.w + x, d = this.L[i];
+    if (this.frame.ids && !this.C[i] && !d) { this.frame.ids[i] = this.frame.curId; this.frame.flat[i] = this.frame.depthFlat ? 1 : 0; } // Runewake patch
     const r = Math.min(255, (d & 255) + (c & 255) * k) | 0;
     const g = Math.min(255, ((d >>> 8) & 255) + ((c >>> 8) & 255) * k) | 0;
     const b = Math.min(255, ((d >>> 16) & 255) + ((c >>> 16) & 255) * k) | 0;
@@ -77,6 +79,7 @@ export class Painter {
     if (x < 0 || y < 0 || x >= this.w || y >= this.h) return;
     if (this.frame.depth && (this.frame.depthFlat ? sy + this.frame.depthZ : this.frame.depthBase - sy) < this.frame.depth[y * this.w + x]) return; // Runewake patch: hidden translucency
     const i = y * this.w + x, d = this.C[i], da = (d >>> 24) / 255, oa = a + da * (1 - a), k = a / oa;
+    if (this.frame.ids && !d) { this.frame.ids[i] = this.frame.curId; this.frame.flat[i] = this.frame.depthFlat ? 1 : 0; } // Runewake patch
     const ch = (s) => ((((c >>> s) & 255) * k + ((d >>> s) & 255) * (1 - k)) & 255);
     this.C[i] = (((oa * 255) & 255) << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0);
   }

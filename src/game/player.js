@@ -141,7 +141,7 @@ export class Player {
     if (this.state !== "attack") this.comboGap += dt;
     if (this.dashCharges < 2) { this.dashRecharge += dt; if (this.dashRecharge > 0.55) { this.dashCharges++; this.dashRecharge = 0; } }
 
-    const mode = w.game.settings.aim;
+    const mode = w.game.rd.third ? "move" : w.game.settings.aim; // third person: no reticle, aim with movement and lock-on
     const [ax, ay] = inp.axis();
     this.updateLock(w, inp, mode);
     // where the blows go: the reticle, or (semi-automatic) the locked foe, the stick, the facing
@@ -340,7 +340,7 @@ export class Player {
     if (spec.counter) this.counterT = 0;
     // aim assist: snap toward the nearest foe in a generous cone
     let face = aim;
-    const semi = w.game.settings.aim === "move";
+    const semi = w.game.settings.aim === "move" || !!w.game.rd.third;
     const coneOK = (e, cone) => Math.abs(angDiff(Math.atan2(e.y - this.y, e.x - this.x), aim)) < cone;
     const ranged = !!(this.wpn?.def ?? WEAPONS.spada).ranged;
     let e = this.lock?.alive ? this.lock : null;

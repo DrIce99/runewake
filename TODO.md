@@ -19,10 +19,14 @@ Le grandi tappe, in ordine sparso. DESIGN.md descrive com'è il gioco adesso; qu
       la rete che regge una scheda in secondo piano (il browser rallenta i giochi nelle schede nascoste), i compagni
       che si rianimano a vicenda stando vicini invece del timer.
 
-## 3D update (la più desiderata)
-- [ ] Tutto il mondo in 3D simulato: terreno e architettura con volumi veri, camera inclinata, profondità coerente per
-      personaggi, armi, effetti e luci. Il rig di pixelfx è già 3D (vedi la patch obliqua delle armi): il passo è
-      portare in 3D anche il livello (oggi a tile con altezze) e le ombre.
+## 3D update (terza persona fatta, prima versione)
+- [x] Camera in terza persona simulata, stile ZZZ: alle spalle di Wren, ruota col mouse (clic sul gioco per
+      catturare il puntatore, Esc per liberarlo), segue da sola la corsa, inquadra il nemico agganciato, si avvicina
+      se un muro si mette in mezzo. WASD si muove rispetto alla camera. Terreno ed edifici in voxel con le texture del
+      livello, personaggi ed effetti come cartonati sempre rivolti alla camera.
+- [x] Vista dall'alto con prospettiva HD-2D (V passa da una all'altra).
+- [ ] Ombre dinamiche in terza persona (oggi solo in vista dall'alto); barriere e scie come pareti verticali;
+      sensibilità del mouse nelle impostazioni; effetti orientati con la camera (oggi sono disegnati come visti da sud).
 
 ## Open world update
 - [ ] Non più solo una città: un mondo intero con regioni, strade, villaggi, dungeon sparsi.

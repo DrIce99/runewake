@@ -7,7 +7,7 @@ export const ACTIONS = [
   ["lock", "Aggancio bersaglio"], ["swap", "Cambia arma"], ["interact", "Interagisci"],
   ["spell1", "Incantesimo 1"], ["spell2", "Incantesimo 2"], ["spell3", "Incantesimo 3"], ["spell4", "Incantesimo 4"],
   // shortcuts: menus and quality of life (keyboard only, they work in menus too)
-  ["map", "Mappa", "menu"], ["grimoire", "Grimorio", "menu"], ["stats", "Statistiche", "menu"], ["gear", "Equipaggiamento", "menu"], ["settings", "Comandi e impostazioni", "menu"], ["archive", "Archivio dei frammenti", "menu"],
+  ["map", "Mappa", "menu"], ["grimoire", "Grimorio", "menu"], ["stats", "Statistiche", "menu"], ["camera", "Camera (terza persona / dall'alto)", "menu"], ["gear", "Equipaggiamento", "menu"], ["settings", "Comandi e impostazioni", "menu"], ["archive", "Archivio dei frammenti", "menu"],
   ["pause", "Pausa", "menu"], ["hud", "Mostra o nascondi l'interfaccia", "menu"], ["fullscreen", "Schermo intero", "menu"],
   ["screenshot", "Foto della schermata", "menu"],
 ];
@@ -17,7 +17,7 @@ export const DEFAULT_BINDINGS = {
   up: ["KeyW", "ArrowUp"], down: ["KeyS", "ArrowDown"], left: ["KeyA", "ArrowLeft"], right: ["KeyD", "ArrowRight"],
   attack: ["Mouse0", null], dodge: ["Mouse2", "ShiftLeft"], parry: ["Space", null],
   skill: ["KeyE", null], ult: ["KeyQ", null], lock: ["Mouse1", null], swap: ["KeyR", null], interact: ["KeyF", null],
-  spell1: ["Digit1", null], spell2: ["Digit2", null], spell3: ["Digit3", null], spell4: ["Digit4", null], grimoire: ["KeyB", null], stats: ["KeyC", null],
+  spell1: ["Digit1", null], spell2: ["Digit2", null], spell3: ["Digit3", null], spell4: ["Digit4", null], grimoire: ["KeyB", null], stats: ["KeyC", null], camera: ["KeyV", null],
   map: ["KeyM", null], gear: ["Tab", "KeyI"], settings: ["KeyO", null], archive: ["KeyJ", null], pause: ["KeyP", null],
   hud: ["KeyH", null], fullscreen: ["F2", null], screenshot: ["F9", null],
 };
@@ -43,7 +43,11 @@ export class Input {
     this.bindings = bindings;
     this.down = new Set();
     this.hit = new Set();
-    this.mx = 240; this.my = 135; // canvas pixels
+    this.cx = 240; this.cy = 135; // canvas pixels
+    this.project = null; // canvas pixel -> frame pixel (the perspective camera sets it)
+    this.rot = null; // third person: the camera's yaw (movement is relative to it)
+    this.lookDX = 0;
+    this.wantLock = false; // third person: clicking the game captures the pointer to turn the camera
     this.wheel = 0;
     this.enabled = true;
     this.capturing = false; // the settings screen is listening for a new binding
@@ -61,6 +65,8 @@ export class Input {
       this.track(e);
       if (e.button === 1) e.preventDefault(); // no autoscroll on the middle button
       if (this.capturing || e.target.closest?.("button, .ui-panel, #minimap")) return;
+      // third person: the first click on the game captures the pointer (Esc gives it back)
+      if (this.wantLock && document.pointerLockElement !== this.canvas && this.enabled) { this.canvas.requestPointerLock?.()?.catch?.(() => {}); }
       const c = "Mouse" + e.button;
       if (!this.down.has(c)) this.hit.add(c);
       this.down.add(c);
@@ -71,10 +77,14 @@ export class Input {
     addEventListener("auxclick", (e) => e.preventDefault());
   }
   track(e) {
+    if (document.pointerLockElement === this.canvas) { this.lookDX += e.movementX || 0; return; }
     const r = this.canvas.getBoundingClientRect();
-    this.mx = ((e.clientX - r.left) / r.width) * this.canvas.width;
-    this.my = ((e.clientY - r.top) / r.height) * this.canvas.height;
+    this.cx = ((e.clientX - r.left) / r.width) * this.canvas.width;
+    this.cy = ((e.clientY - r.top) / r.height) * this.canvas.height;
   }
+  /** The mouse in frame pixels (with the perspective camera: the ground point under the cursor). */
+  get mx() { return this.project ? this.project(this.cx, this.cy)[0] : this.cx; }
+  get my() { return this.project ? this.project(this.cx, this.cy)[1] : this.cy; }
   codes(action) { return (this.bindings[action] ?? []).filter(Boolean); }
   /** Held this frame. */
   act(action) { return this.enabled && this.codes(action).some((c) => this.down.has(c)); }
@@ -87,8 +97,17 @@ export class Input {
     if (this.act("up")) y -= 1;
     if (this.act("down")) y += 1;
     const l = Math.hypot(x, y) || 1;
-    return [x / l, y / l];
+    x /= l; y /= l;
+    if (this.rot != null && (x || y)) {
+      // third person: "up" is where the camera looks, "right" is its right
+      const fx = Math.cos(this.rot), fy = Math.sin(this.rot);
+      return [-fy * x + fx * -y, fx * x + fy * -y];
+    }
+    return [x, y];
   }
+  /** Mouse movement since last asked (third-person camera turn; only while the pointer is captured). */
+  takeLook() { const d = this.lookDX; this.lookDX = 0; return this.enabled ? d : 0; }
+  get pointerLocked() { return document.pointerLockElement === this.canvas; }
   takeWheel() { const w = this.enabled ? this.wheel : 0; this.wheel = 0; return w; }
   endFrame() {
     this.hit.clear();

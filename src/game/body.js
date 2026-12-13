@@ -193,7 +193,14 @@ const grid = new Uint8Array(160 * 160);
  * Draw a posed body with its feet at (x, y) in world space.
  * opts: { flash 0..1 (white), outline: color, outlineK (light strength), alpha, tint: [color, k], scale }
  */
+/**
+ * Third person: how far the camera has turned from the 3/4 view (which looks north). Every figure is drawn turned
+ * by the opposite, so it shows the side the camera sees: run away from the camera and you see her back.
+ */
+let viewYaw = 0;
+export function setViewYaw(v) { viewYaw = v; }
 export function drawBody(rd, pose, x, y, skin, opts = {}) {
+  if (viewYaw) pose = { ...pose, yaw: (pose.yaw ?? 0) + viewYaw };
   const r = posed(pose), n = r.n, X = Math.round(x), Y = Math.round(y);
   const flash = opts.flash ?? 0, alpha = opts.alpha ?? 1;
   const { map, light } = skin;

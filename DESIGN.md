@@ -198,6 +198,29 @@ ciechi: ci si va apposta) o sale di combattimento con forma, trappole e incontro
 non contano tra le sale da ripulire. Benedizioni e lavori di forgia vivono in `game.run`, che si azzera quando Wren
 esce dal Pozzo e si fonde con le statistiche come i materiali e i punti abilità.
 
+## Terza persona
+
+`src/engine/view3d.js`. Il livello è una mappa di altezze (gradini, muri, blocchi): per ogni colonna dello schermo un
+raggio parte dalla camera dietro Wren e avanza da vicino a lontano (stile voxel space), e ogni campione disegna la
+parte di colonna non ancora coperta. Le texture sono l'arte del livello: le superfici in alto usano il pavimento
+cotto visto dall'alto, le pareti la faccia frontale della tile disegnata in 3/4 (mattoni, finestre, neon), più la luce
+emissiva e la mappa di luce vera. Nebbia verso il fondo, cielo a gradiente.
+
+Personaggi, oggetti ed effetti si disegnano come in 3/4 in un fotogramma attorno a Wren, ma ogni pixel si ricorda
+quale oggetto l'ha disegnato (patch al painter di pixelfx: `frame.ids`, `frame.flat`). Poi ogni oggetto diventa un
+cartonato: i suoi pixel stanno nella sua posizione nel mondo, rivolti alla camera, con il test di profondità contro il
+terreno; i pixel disegnati piatti (telegrafi, decalcomanie, cerchi) restano a terra; la luce da sola (aloni) si somma.
+Il rig dei corpi viene girato dell'angolo della camera (`setViewYaw`), così correndo via dalla camera si vede la schiena.
+
+## Camera prospettica
+
+`Renderer.warp` (src/engine/renderer.js). Il mondo si disegna come prima (vista obliqua 3/4 con buffer di profondità),
+in un fotogramma un po' più grande della vista; poi ogni pixel viene riproiettato da una camera inclinata. Dalla
+profondità (y a terra + altezza) e dalla riga del pixel si ricavano dove sta a terra e quanto è alto; la scala è
+`D / (D + distanza_a_nord * t - altezza * u)` (D = 420, u = 0.6 t). Ogni pixel diventa un piccolo rettangolo nella tela
+(il doppio della vista, per restare nitida) e vince il più vicino, con un secondo test di profondità. Il mouse usa la
+proiezione inversa sul terreno (`unproject`). Livelli di t: 0, 0.3, 0.5, 0.75.
+
 ## Online (PeerJS)
 
 `src/net/coop.js`. L'host è l'autorità sui nemici (IA, comparse, stanze, ondate) e manda uno snapshot 15 volte al
