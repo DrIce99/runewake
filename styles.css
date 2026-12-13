@@ -190,7 +190,7 @@ kbd { font-family: "Handjet"; font-weight: 700; display: inline-grid; place-item
 #menu .act:disabled { color: #635e83; cursor: default; border-color: transparent; }
 #menu .act.buy { border-color: var(--sigillo); color: var(--sigillo); }
 #menu .act.equip:hover, #menu .act.buy:hover { background: rgba(63, 240, 216, .08); }
-#menu.menu-forge, #menu.menu-settings, #menu.menu-pause, #menu.menu-archive, #menu.menu-results, #menu.menu-grimoire, #menu.menu-map, #menu.menu-stats { background: rgba(20, 15, 34, .94); }
+#menu.menu-forge, #menu.menu-settings, #menu.menu-pause, #menu.menu-archive, #menu.menu-results, #menu.menu-grimoire, #menu.menu-map, #menu.menu-stats, #menu.menu-choice { background: rgba(20, 15, 34, .94); }
 #menu.menu-grimoire { padding: calc(var(--u) * 12) calc(var(--u) * 26); overflow-y: auto; }
 #menu.menu-grimoire .entry p { font-size: calc(var(--u) * 6); }
 #menu.menu-grimoire nav.row { position: absolute; top: calc(var(--u) * 12); right: calc(var(--u) * 26); margin: 0; }
@@ -278,3 +278,12 @@ kbd { font-family: "Handjet"; font-weight: 700; display: inline-grid; place-item
 #menu .wtabs .opt[aria-pressed="true"] { color: var(--etere); }
 #menu .wtabs .opt[aria-pressed="false"] { color: var(--cenere); }
 #menu .stat-cols h4 .meta { font-family: "Handjet", monospace; }
+
+/* choices (shrine, forge, teleport) */
+#menu .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(calc(var(--u) * 110), 1fr)); gap: calc(var(--u) * 5); margin: calc(var(--u) * 6) 0; }
+#menu .choice { display: grid; gap: calc(var(--u) * 2); text-align: left; padding: calc(var(--u) * 6); border: var(--u) solid var(--pietra); background: var(--pietra-2); color: var(--osso); font: inherit; cursor: pointer; }
+#menu .choice b { font-family: "Jacquard 24"; font-weight: 400; font-size: calc(var(--u) * 12); color: var(--etere); }
+#menu .choice .meta { color: var(--sigillo); font-size: calc(var(--u) * 7); }
+#menu .choice .cd { color: var(--cenere); font-size: calc(var(--u) * 7); }
+#menu .choice:hover:not([disabled]), #menu .choice:focus-visible { border-color: var(--etere); }
+#menu .choice[disabled] { opacity: .45; cursor: default; }

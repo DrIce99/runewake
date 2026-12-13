@@ -5,6 +5,7 @@ import { Enemy } from "./enemies.js";
 import { Pickup, WeaponPickup, ScrollPickup, MaterialPickup } from "./pickups.js";
 import { rollMaterial, MATERIALS } from "./materials.js";
 import { unowned } from "./weapons.js";
+import { planFloor, shapeRoom, layTraps, furnish, padProps, makeElite, trapDrawables, trapTick, SPECIAL, spawnPortal, lootBeam } from "./rooms.js";
 
 /** A spell scroll from a pool: one not known yet if possible (a known one refills Etere). */
 function scrollDrop(game, pool) {
@@ -379,7 +380,8 @@ function dropLoot(w, e) {
   for (let i = 0; i < n; i++) w.pickups.push(new Pickup("shard", e.x, e.y));
   if (Math.random() < (e.T.boss ? 1 : 0.16)) w.pickups.push(new Pickup("heart", e.x, e.y));
   // materials: now and then from any Hexborn, always from the Warden (and a better one)
-  if (Math.random() < (e.T.boss ? 1 : 0.07)) { const id = rollMaterial(w.game.save, e.T.boss ? 0.25 : 0); w.pickups.push(new MaterialPickup(id, MATERIALS[id].rarity, e.x + 6, e.y)); }
+  if (e.elite) for (let i = 0; i < 4; i++) w.pickups.push(new Pickup("shard", e.x, e.y));
+  if (Math.random() < (e.T.boss || e.elite ? 1 : 0.07)) { const id = rollMaterial(w.game.save, e.T.boss ? 0.25 : 0); w.pickups.push(new MaterialPickup(id, MATERIALS[id].rarity, e.x + 6, e.y)); }
 }
 
 // =================================================================== DUNGEON (procedural floors)
@@ -412,10 +414,17 @@ export function buildDungeon(game, floor = 1) {
     rooms.push(c.room);
     g.rect(x0, y0, c.room.x1, c.room.y1, K.FLOOR);
   }
-  // pillars in the larger halls: cover to break line of fire, and something for the lamps to throw shadows from
+  // start = first room, stairs = farthest from it; the rest get a role (special rooms, fight shapes, traps)
+  const start = cells.get(key(...order[0])).room;
+  let far = start, fd = -1;
+  for (const r of rooms) { const d = Math.abs(r.cx - start.cx) + Math.abs(r.cy - start.cy); if (d > fd) { fd = d; far = r; } }
+  far.stairs = true;
+  planFloor(rooms, start, far, floor, R0, links, (x, y) => key(x, y));
+  for (const r of rooms) if (r.kind === "fight") shapeRoom(g, r, R0);
+  // pillars in the larger plain halls: cover to break line of fire, and something for the lamps to throw shadows from
   for (const r of rooms) {
     const rw = r.x1 - r.x0 + 1, rh = r.y1 - r.y0 + 1;
-    if (rw < 18 || rh < 13 || R0.int(0, 3) === 0) continue;
+    if (r.kind !== "fight" || r.shape !== "rect" || rw < 18 || rh < 13 || R0.int(0, 3) === 0) continue;
     const dx = Math.floor(rw / 2) - R0.int(4, 5), dy = Math.floor(rh / 2) - 3, wide = R0.int(0, 1);
     for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
       const px = r.cx + sx * dx, py = r.cy + sy * dy;
@@ -443,7 +452,7 @@ export function buildDungeon(game, floor = 1) {
     for (let k = -2; k <= 2; k++) for (let j = -2; j <= 2; j++) carve(x + k, y + j);
   }
   // walls wrap the floor; south walls are low so the room stays readable
-  const floorish = (x, y) => { const k = g.get(x, y); return k === K.FLOOR || k === K.ALT; };
+  const floorish = (x, y) => { const k = g.get(x, y); return k === K.FLOOR || k === K.ALT || k === K.STAIRS; };
   for (let y = 0; y < H; y++)
     for (let x = 0; x < W; x++) {
       if (floorish(x, y)) continue;
@@ -458,68 +467,113 @@ export function buildDungeon(game, floor = 1) {
         const ring = x === r.x0 - 1 || x === r.x1 + 1 || y === r.y0 - 1 || y === r.y1 + 1;
         if (ring && g.get(x, y) === K.ALT) r.doors.push([x, y]);
       }
-  // start = first room, stairs = farthest by walk order
-  const start = cells.get(key(...order[0])).room;
-  let far = start, fd = -1;
-  for (const r of rooms) { const d = Math.abs(r.cx - start.cx) + Math.abs(r.cy - start.cy); if (d > fd) { fd = d; far = r; } }
+  for (const r of rooms) if (r.kind === "fight") layTraps(g, r, R0);
   start.state = "cleared";
-  far.stairs = true;
+  start.seen = true;
+  for (const r of rooms) if (SPECIAL[r.kind]) r.state = "cleared"; // special rooms never seal (the challenge seals on demand)
+  // furnishing: special rooms' props, teleport pads (start, stairs, and the teleport room if there is one)
+  const ctx = { game, floor, R0, pads: [], extraLights: [], scene: null };
+  const fprops = [], finter = [];
+  for (const r of rooms) if (SPECIAL[r.kind]) { const f = furnish(r, ctx); fprops.push(...f.props); finter.push(...f.inter); }
+  if (ctx.pads.length) {
+    ctx.pads.unshift({ x: start.cx * T + 8 + 40, y: start.cy * T + 8, room: start, name: "Ingresso del piano" });
+    ctx.pads.push({ x: far.cx * T + 8 - 44, y: far.cy * T + 8, room: far, name: "Sala delle scale" });
+    const pp = padProps(ctx); fprops.push(...pp.props); finter.push(...pp.inter);
+  }
   const lights = rooms.flatMap((r) => [
-    { x: r.cx * T + 8, y: r.cy * T + 8, r: 120, c: r === start ? R.aether[3] : R.hex[2], k: 0.5 },
+    ...(SPECIAL[r.kind] ? [] : [{ x: r.cx * T + 8, y: r.cy * T + 8, r: 120, c: r === start ? R.aether[3] : R.hex[2], k: 0.5 }]),
     { x: (r.x0 + 2) * T, y: (r.y0 + 2) * T, r: 50, c: R.aether[2], k: 0.25 }, { x: (r.x1 - 1) * T, y: (r.y0 + 2) * T, r: 50, c: R.aether[2], k: 0.25 },
-  ]);
-  const level = new Level({ w: W, h: H, theme: "dungeon", kinds: g.kinds, heights: g.heights, lights });
+  ]).concat(ctx.extraLights);
+  const level = new Level({ w: W, h: H, theme: "dungeon", kinds: g.kinds, heights: g.heights, elev: g.elev, lights });
   const exit = portal(start.cx * T + 8, start.y0 * T + 40);
   const stairsPos = { x: far.cx * T + 8, y: far.cy * T + 8 };
   const boss = floor % 5 === 0;
   const hpScale = 1 + (floor - 1) * 0.1, dmgScale = 1 + (floor - 1) * 0.06;
-  const scene = {
+  const scene = ctx.scene = {
     name: "dungeon", title: "Pozzo di Velgrim", subtitle: `Piano ${floor}`, floor, level, combat: true,
-    props: [exit],
-    interactables: [{ x: exit.x, y: exit.y, r: 22, label: "Risali in città", action: (game) => game.goto("city", "dungeon") }],
+    props: [exit, ...fprops],
+    interactables: [{ x: exit.x, y: exit.y, r: 22, label: "Risali in città", action: (game) => game.goto("city", "dungeon") }, ...finter],
     spawn: { x: start.cx * T + 8, y: start.cy * T + 20, face: Math.PI / 2 },
     rooms, current: null, stairsOpen: false,
     update(w, edt, rdt) {
       const p = w.player, tx = p.x / T, ty = p.y / T;
       for (const r of rooms) {
-        if (r.state !== "idle") continue;
-        if (tx > r.x0 + 0.6 && tx < r.x1 + 0.4 && ty > r.y0 + 0.6 && ty < r.y1 + 0.6) this.activate(w, r);
+        const inside = tx > r.x0 + 0.6 && tx < r.x1 + 0.4 && ty > r.y0 + 0.6 && ty < r.y1 + 0.6;
+        if (inside && !r.seen) {
+          r.seen = true;
+          const sp = SPECIAL[r.kind];
+          if (sp) game.ui.banner(sp.title, sp.sub);
+          else if (r.enc === "elite") game.ui.callout("Un'élite ti aspetta", "sigillo");
+          else if (r.traps) game.ui.callout("Attento alle trappole", "hex");
+        }
+        if (r.state === "idle" && inside) this.activate(w, r);
+        trapTick(w, r, dmgScale);
       }
       if (this.current) {
         const left = this.current.enemies.filter((e) => e.alive).length;
-        const b = this.current.enemies.find((e) => e.T.boss && e.alive);
+        const b = this.current.enemies.find((e) => (e.T.boss || e.elite) && e.alive);
         game.ui.boss(b ? { name: b.T.name, hp: b.hp / b.maxHp, daze: b.daze / b.T.dazeMax } : null);
         if (left === 0) this.clear(w, this.current);
       }
       const remaining = rooms.filter((r) => r.state !== "cleared").length;
       game.ui.status(`Piano ${floor}`, this.current ? `Sala sigillata: ${this.current.enemies.filter((e) => e.alive).length} nemici` : remaining ? `${remaining} sale da ripulire` : "Piano ripulito");
     },
-    activate(w, r) {
+    /** Seal a room and bring its foes: the room's encounter, or mode (the challenge altar). */
+    activate(w, r, mode = r.enc) {
       r.state = "active";
       this.current = r;
       for (const [x, y] of r.doors) level.dyn[y * W + x] = 1;
-      // push the player off a doorway they might be standing on
       sfx("teleHex");
-      // fewer foes per hall, each one a real duel: two or three, up to five deep down
+      r.mode = mode;
+      r.wavesLeft = mode === "waves" ? 1 : mode === "challenge" ? 1 : 0;
+      this.spawnWave(w, r, mode, 0);
+    },
+    /** One wave of foes for room r: fewer per hall, each a real duel (two or three, up to five deep down). */
+    spawnWave(w, r, mode, wave) {
       const n = r.stairs && boss ? 0 : Math.min(5, 2 + Math.floor(floor * 0.45) + R0.int(0, 1));
       const pool = ["husk", "husk", ...(floor >= 2 ? ["gunner", "mistico"] : []), ...(floor >= 3 ? ["lancer", "lancer"] : [])];
-      const types = r.stairs && boss ? ["warden", "husk", "mistico"] : Array.from({ length: n }, () => pool[R0.int(0, pool.length - 1)]);
-      types.forEach((t, i) => {
+      const pick = () => pool[R0.int(0, pool.length - 1)];
+      let list; // [type, elite?, hpMul]
+      if (r.stairs && boss) list = [["warden"], ["husk"], ["mistico"]];
+      else if (mode === "swarm") list = Array.from({ length: n + 3 }, () => ["husk", false, 0.55]);
+      else if (mode === "elite") list = [[floor >= 3 ? "lancer" : "husk", true], ...Array.from({ length: Math.max(1, n - 2) }, () => [pick()])];
+      else if (mode === "challenge") list = [[wave ? pick() : floor >= 3 ? "lancer" : "husk", true], [pick()], [pick()], ...(floor >= 4 ? [[pick()]] : [])];
+      else if (mode === "waves") list = Array.from({ length: Math.max(2, n - 1) }, () => [pick()]);
+      else list = Array.from({ length: n }, () => [pick()]);
+      list.forEach(([t, elite, hpMul = 1], i) => {
         let x, y, tries = 0;
-        do { x = (R0.range(r.x0 + 1, r.x1)) * T; y = (R0.range(r.y0 + 1.5, r.y1 + 0.5)) * T; tries++; } while ((level.boxHits(x, y, 8, 6) || Math.hypot(x - w.player.x, y - w.player.y) < 70) && tries < 50);
-        setTimeout(() => { if (game.world === w) { const e = new Enemy(t, x, y, { hpScale, dmgScale }); r.enemies.push(e); w.enemies.push(e); } }, i * 160);
+        do { x = (R0.range(r.x0 + 1, r.x1)) * T; y = (R0.range(r.y0 + 1.5, r.y1 + 0.5)) * T; tries++; } while ((level.boxHits(x, y, 8, 6) || Math.hypot(x - w.player.x, y - w.player.y) < 70) && tries < 60);
+        if (wave) w.spawnFx(spawnPortal, { x, y, palette: RAMPS.hex }, y + 1);
+        setTimeout(() => {
+          if (game.world !== w) return;
+          const e = new Enemy(t, x, y, { hpScale: hpScale * hpMul, dmgScale, level });
+          if (elite) makeElite(e, w);
+          r.enemies.push(e); w.enemies.push(e);
+        }, (wave ? 700 : 0) + i * 160);
       });
-      r.pending = types.length;
-      r.spawnedAt = w.time;
-      if (!types.length) this.clear(w, r);
+      r.pending = list.length;
+      r.spawnedAt = w.time + (wave ? 0.7 : 0);
+      if (!list.length) this.clear(w, r);
     },
     clear(w, r) {
       if (w.time - r.spawnedAt < 0.2 + r.pending * 0.17) return; // still arriving
+      if (r.wavesLeft > 0) { r.wavesLeft--; game.ui.callout("Seconda ondata", "hex"); sfx("teleHex"); return this.spawnWave(w, r, r.mode, 1); }
       r.state = "cleared";
       this.current = null;
       game.ui.boss(null);
       for (const [x, y] of r.doors) level.dyn[y * W + x] = 0;
       sfx("confirm");
+      if (r.mode === "challenge") {
+        // the prize: a rare (or better) material and a heap of shards, under a beam of gold
+        r.chal = "done";
+        const X = r.cx * T + 8, Y = r.cy * T + 30;
+        w.spawnFx(lootBeam, { x: X, y: Y, palette: RAMPS.seal }, Y + 1, { life: 4 });
+        let id = rollMaterial(game.save, 0.6), k = 0;
+        while (MATERIALS[id].rarity < 2 && k++ < 20) id = rollMaterial(game.save, 0.6);
+        w.pickups.push(new MaterialPickup(id, MATERIALS[id].rarity, X, Y));
+        for (let i = 0; i < 8 + floor * 2; i++) w.pickups.push(new Pickup("shard", X, Y - 4));
+        game.ui.banner("Sfida vinta", "Il premio è tuo");
+      }
       if (r.stairs) this.openStairs(w);
       else if (Math.random() < 0.5) w.pickups.push(new Pickup("heart", r.cx * T + 8, r.cy * T + 8));
       // weapons of the Well: sometimes in a cleared hall, always in the stairs hall of every second floor
@@ -539,6 +593,7 @@ export function buildDungeon(game, floor = 1) {
     },
     onKill(w, e) { dropLoot(w, e); },
     drawables(rd, w, items) {
+      for (const r of rooms) trapDrawables(rd, w, r, items);
       // barriers: walls of hex light across sealed doorways
       for (const r of rooms) {
         if (r.state !== "active") continue;

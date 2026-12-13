@@ -149,6 +149,21 @@ export class UI {
     });
   }
   /**
+   * A choice: a short list of options (blessings, forge work, teleport destinations). Picking one closes the menu
+   * and runs it; a disabled option shows why.
+   */
+  choice(title, sub, opts) {
+    sfx("ui");
+    this.openMenu("choice", `
+      <h3>${title}</h3>
+      ${sub ? `<p class="sub">${sub}</p>` : ""}
+      <div class="choices">${opts.map((o, i) => `<button class="choice" data-c="${i}" ${o.disabled ? "disabled" : ""}><b>${o.label}</b>${o.meta ? `<span class="meta">${o.meta}</span>` : ""}<span class="cd">${o.desc ?? ""}</span></button>`).join("")}</div>
+      <nav class="row"><button data-a="back">Chiudi <kbd>Esc</kbd></button></nav>`, (m) => {
+      m.querySelectorAll("[data-c]").forEach((b) => (b.onclick = () => { const o = opts[Number(b.dataset.c)]; this.closeMenu(); o.pick(); }));
+      m.querySelector("[data-a=back]").onclick = () => { sfx("ui"); this.closeMenu(); };
+    });
+  }
+  /**
    * Statistics (C): Wren's numbers with the skill points to spend, and every owned weapon with its moves and the
    * base damage of each blow (and what it does now, with level, points and materials).
    */

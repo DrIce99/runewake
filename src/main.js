@@ -15,6 +15,7 @@ import { UI } from "./ui.js";
 import { SPELLS, learn, book } from "./game/spells.js";
 import { MATERIALS, MATERIAL_SLOTS, RARITY, bag, materialMods } from "./game/materials.js";
 import { addPoints, spent, free } from "./game/points.js";
+import { startRun } from "./game/rooms.js";
 import { WEAPONS, WEAPON_MAX, wxpFor, equipped, migrateWeapons, newWeapon } from "./game/weapons.js";
 
 const SAVE_KEY = "runewake-save-v1";
@@ -72,10 +73,11 @@ class Game {
   }
   /** Level, plus whatever the equipped materials add (cached until either changes). */
   get stats() {
-    const key = this.save.level + "|" + (this.save.materials?.equip ?? []).join(",") + "|" + JSON.stringify(spent(this.save));
+    const key = this.save.level + "|" + (this.save.materials?.equip ?? []).join(",") + "|" + JSON.stringify(spent(this.save)) + "|" + JSON.stringify(this.run?.mods ?? null);
     if (this._statsKey !== key) {
       this._statsKey = key;
       const m = addPoints(this.save, materialMods(this.save)), base = statsFor(this.save.level);
+      for (const [k, v] of Object.entries(this.run?.mods ?? {})) m[k] = (m[k] ?? 0) + v;
       this._stats = { ...m, maxHp: base.maxHp + m.hp, dmg: base.dmg * (1 + m.dmg) };
     }
     return this._stats;
@@ -291,6 +293,9 @@ class Game {
     this.trans = { t: 0, phase: "out", where, arg, after };
   }
   buildScene(where, arg) {
+    // blessings and forge work belong to one descent: gone when Wren leaves the Pozzo
+    if (where !== "dungeon" && this.run) { this.run = null; this.refreshStats(); }
+    if (where === "dungeon" && arg === 1) startRun(this);
     if (where === "home") return buildHome(this, arg);
     if (where === "city") return buildCity(this, arg);
     if (where === "arena") return buildArena(this);

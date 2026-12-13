@@ -184,6 +184,7 @@ export class World {
     for (const f of this.fx) {
       if (f.follow) { const [x, y] = f.follow(); f.fx.options.x = x; f.fx.options.y = y; f.sortY = y + (f.dy ?? 0); }
       f.fx.update(f.real ? rdt : edt);
+      if (f.life != null && (f.age = (f.age ?? 0) + rdt) > f.life && !f.stopped) { f.stopped = true; f.fx.stop?.(); }
     }
     this.fx = this.fx.filter((f) => !f.fx.done());
     for (const d of this.decals) d.t += edt;

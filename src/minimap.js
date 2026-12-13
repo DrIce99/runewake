@@ -13,6 +13,8 @@ const COL = {
   player: rgba("#3ff0d8"), enemy: rgba("#ff3d7f"), mark: rgba("#f2b63d"), exit: rgba("#9ffbee"),
 };
 
+const MARKS = {}; // special rooms' own colours, by hex
+
 // ---------------------------------------------------------------- exploration
 /** Remember what can be seen from (x, y): marks level.seen (ever) and level.inView (this instant). */
 export function explore(level, x, y) {
@@ -70,7 +72,10 @@ function hostileMask(world) {
 function marks(world) {
   const L = world.level, out = [];
   for (const pk of world.pickups) if (pk.weapon) out.push({ x: pk.x, y: pk.y, c: COL.mark });
-  for (const it of world.interactables) out.push({ x: it.x, y: it.y, c: /Scendi|Risali|Torna|città/.test(it.label ?? "") ? COL.exit : COL.mark });
+  for (const it of world.interactables) {
+    if (!it.label && !it.mark) continue;
+    out.push({ x: it.x, y: it.y, c: it.mark ? (MARKS[it.mark] ??= rgba(it.mark)) : /Scendi|Risali|Torna|città/.test(it.label ?? "") ? COL.exit : COL.mark });
+  }
   return out.filter((m) => { const tx = Math.floor(m.x / T), ty = Math.floor(m.y / T); return L.seen?.[ty * L.w + tx]; });
 }
 

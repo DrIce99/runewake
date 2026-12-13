@@ -99,6 +99,17 @@ L'arma non fa parte della skin: le armi diventeranno oggetti con un moveset prop
   etere o stance; a casa si possono ridistribuire gratis.
 - **Vista**: la finestra si adatta allo schermo (scala intera dei pixel, la vista si allarga o si stringe attorno a 480x270).
   In Impostazioni si può tornare alla vista fissa 16:9 e spegnere le luci realistiche.
+- **Pozzo, stanze speciali** (alla Soul Knight), segnate a colori sulla mappa:
+  - *Bottega*: tre oggetti su piedistalli, si pagano in frammenti (cuore, fiala d'etere, materiale, pergamena).
+  - *Forgia*: tempra l'arma in mano (+1 livello), affila (+12% danno) o rinforza (+30 vita) fino alla risalita.
+  - *Teletrasporto*: cerchi all'ingresso, nella sala delle scale e nella stanza del cerchio; porta a quelli già visti.
+  - *Tesoro*: uno scrigno con un materiale, frammenti e a volte una pergamena.
+  - *Santuario*: una benedizione su tre (Furia, Vigore, Lama di vetro...) che dura fino alla risalita in città.
+  - *Sfida* (dal piano 2): le porte si chiudono, un'élite con scorta e una seconda ondata; premio raro o meglio.
+- **Pozzo, sale dei nemici**: sale rettangolari, ovali, a croce, con macerie o con una pedana rialzata;
+  dal piano 2 trappole a punte (lampeggiano magenta prima di scattare, colpiscono anche i nemici).
+  Incontri diversi: normale, sciame (tanti Mutaforma deboli), ondate (una seconda ondata), élite (bordo d'oro,
+  più vita e danno, lascia sempre un materiale).
 - **Grimorio** (B): le pergamene trovate (casa, Pozzo, ondate dell'Arena) insegnano incantesimi, 12 in tutto.
   Si memorizzano negli slot (2, poi fino a 4 col livello) e si lanciano con 1-4, consumando Etere.
 

@@ -174,7 +174,8 @@ Sale del Pozzo: 2-3 nemici (fino a 5 in profondità) invece di 3-9; le ondate de
 ## Copertura di pixelfx
 
 L'obiettivo è usare tutti i 244 effetti della libreria (ora tutti in `vendor/pixelfx/fx`; nel bundle entrano solo
-quelli importati). In uso: 70 (gli incantesimi del grimorio, `status/burning`, `status/slowed`, `pickups/crystal-shard`).
+quelli importati). In uso: 78 (gli incantesimi del grimorio, `status/burning`, `status/slowed`, `status/rage` per le élite, `pickups/*` per
+bottega e tesoro, `holy/halo` e `holy/blessing` per il santuario, `spawn/spawn-portal`, `spawn/respawn-beam`, `ui/coin-collect`).
 Prossimi candidati: altri `status/*`, `shadow/*` e `holy/*` per nuove abilità e supreme, `critters/*` e `weather/*` per dare
 vita a città e Pozzo, `transitions/*` per i passaggi di scena, `ui/*` per numeri e combo, `water/*` per la città,
 `pickups/*` per forzieri e drop, `moves/*` come riferimento per nuove mosse.
@@ -189,6 +190,13 @@ vita a città e Pozzo, `transitions/*` per i passaggi di scena, `ui/*` per numer
 - Ombre dinamiche: chi sta vicino a una lampada proietta un cuneo d'ombra in direzione opposta, più lungo quanto più
   è lontano, più scuro quanto più la luce è forte; contano le due lampade più forti, con un leggero tremolio. L'ombra
   scurisce il colore e blocca la luce della lampada in quel punto. Si disattiva in Impostazioni > Gioco.
+
+## Pozzo: ruoli delle stanze
+
+`src/game/rooms.js`. Ingresso e sala delle scale restano; le altre stanze diventano speciali (prima i vicoli
+ciechi: ci si va apposta) o sale di combattimento con forma, trappole e incontro. Le speciali non si sigillano e
+non contano tra le sale da ripulire. Benedizioni e lavori di forgia vivono in `game.run`, che si azzera quando Wren
+esce dal Pozzo e si fonde con le statistiche come i materiali e i punti abilità.
 
 ## Città
 

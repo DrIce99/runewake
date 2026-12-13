@@ -8,9 +8,9 @@ Le grandi tappe, in ordine sparso. DESIGN.md descrive com'è il gioco adesso; qu
 - [x] Schermata delle armi con le statistiche di ognuna e il danno base di ogni singolo colpo delle mosse.
 - [x] Ogni livello dà un punto abilità da spendere in una statistica (vita, rigenerazione, attacco, critico, ...).
 
-## Dungeon update
-- [ ] Stanze diverse alla Soul Knight: negozio, forgia, teletrasporto, stanza del tesoro, santuario, sfida.
-- [ ] Più varietà nelle stanze con i nemici: forme, ostacoli, trappole, altezze, stanze con ondate, stanze con un'élite.
+## Dungeon update (fatto)
+- [x] Stanze diverse alla Soul Knight: negozio, forgia, teletrasporto, stanza del tesoro, santuario, sfida.
+- [x] Più varietà nelle stanze con i nemici: forme, ostacoli, trappole, altezze, stanze con ondate, stanze con un'élite.
 
 ## Online update
 - [ ] Gioco con gli amici condividendo un codice: chi invita ospita la lobby, fino a 4 giocatori.

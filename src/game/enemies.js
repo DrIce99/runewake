@@ -475,7 +475,7 @@ export class Enemy {
     if (this.chillT > 0) { this.chillT -= dt; if (this.chillT <= 0) { this.chillFx?.fx.stop?.(); this.chillFx = null; } }
   }
   die(w, h) {
-    this.burnFx?.fx.stop?.(); this.chillFx?.fx.stop?.(); this.burnFx = this.chillFx = null;
+    this.burnFx?.fx.stop?.(); this.chillFx?.fx.stop?.(); this.rageFx?.fx.stop?.(); this.burnFx = this.chillFx = this.rageFx = null;
     this.dropAttackFx();
     this.alive = false;
     this.gone = true;
@@ -518,6 +518,7 @@ export class Enemy {
       outlineK = this.atk.tau > -0.3 ? 1.6 : 0.9;
     }
     if (this.state === "stagger") outline = R.seal[3];
+    if (!outline && this.elite) { outline = R.seal[4]; outlineK = 0.55; } // elites wear a gold rim
     const alpha = this.state === "spawn" ? Math.min(1, this.t / (AGGRO.spawn * 0.85)) : 1;
     const tint = w.timeStop > 0 ? [R.stone[7], 0.65] : this.slowT > 0 ? [R.aether[5], 0.3] : null;
 
